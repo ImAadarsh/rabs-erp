@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api_client.dart';
 import '../../core/auth_state.dart';
 import '../../core/theme.dart';
+import '../../shared/responsive.dart';
 import '../../shared/widgets.dart';
 
 class FieldHomePage extends ConsumerStatefulWidget {
@@ -56,11 +57,10 @@ class _FieldHomePageState extends ConsumerState<FieldHomePage> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(authProvider).user;
-    final body = RefreshIndicator(
+    final body = PageBody(
       onRefresh: _load,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
+      maxWidth: 900,
+      children: [
           if (!widget.embeddedInStaff) ...[
             BrandHeader(
               subtitle: 'Hi ${nz(user?.displayName, 'fitter')} — your fittings & deliveries',
@@ -117,8 +117,7 @@ class _FieldHomePageState extends ConsumerState<FieldHomePage> {
                   ),
                   ...e.value.map((w) => _WorkCard(work: w, onTap: () => context.push(_workPath(w as Map)))),
                 ]),
-        ],
-      ),
+      ],
     );
 
     if (widget.embeddedInStaff) return body;
@@ -173,16 +172,20 @@ class _WorkCard extends StatelessWidget {
                         Expanded(child: Text(nz(w['customerName'], 'Customer'), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16), overflow: TextOverflow.ellipsis)),
                         StatusChip(
                           label: humanStatus(status),
+                          dense: true,
                           colorHex: status == 'complete'
                               ? '#16A34A'
                               : status == 'in_progress'
                                   ? '#F59E0B'
-                                  : '#A31F24',
+                                  : status == 'cancelled'
+                                      ? '#6B7280'
+                                      : '#4F46E5',
+                          textHex: status == 'in_progress' ? '#111827' : '#FFFFFF',
                         ),
                       ],
                     ),
                     Text(
-                      joinClean([humanStatus(w['type']), nz(w['slot'], 'Any time'), w['jobNumber']]),
+                      joinClean([humanStatus(w['type']), nz(w['startTime'], '').isNotEmpty ? nz(w['startTime']) : nz(w['slot'], 'Any time'), w['jobNumber']]),
                       style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
                     ),
                     if (nz(w['address'], '').isNotEmpty)

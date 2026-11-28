@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'api_client.dart';
+import 'status_colors.dart';
 import 'auth_state.dart';
 
 /// Cached `/api/rabs/meta` for room types, products, accessories, staff, statuses.
@@ -9,7 +10,9 @@ final rabsMetaProvider = FutureProvider<Map<String, dynamic>?>((ref) async {
   if (!auth.isLoggedIn || auth.user?.isPortal == true) return null;
   final dio = ref.read(dioProvider);
   final meta = await dio.rabsGet('/meta');
-  return meta is Map<String, dynamic> ? meta : Map<String, dynamic>.from(meta as Map);
+  final m = meta is Map<String, dynamic> ? meta : Map<String, dynamic>.from(meta as Map);
+  StatusColors.load(m['statuses'] as List?);
+  return m;
 });
 
 List<Map<String, dynamic>> metaProducts(Map<String, dynamic>? meta, {String? kind}) {

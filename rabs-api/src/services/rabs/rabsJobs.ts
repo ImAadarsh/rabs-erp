@@ -1,11 +1,16 @@
 import { In } from 'typeorm';
 import { AppDataSource } from '@config/data-source.js';
 import {
-  RabsCustomer, RabsJob, RabsAppointment, RabsMeasurement, RabsRoom, RabsRoomAccessory, RabsProduct, RabsFile, RabsQuote
+  RabsCustomer, RabsJob, RabsAppointment, RabsMeasurement, RabsRoom, RabsRoomCategory, RabsRoomAccessory, RabsProduct, RabsFile, RabsQuote,
+  type AreaUnit, type VisitStage
 } from '@entities/rabs/RabsEntities.js';
-import { Ctx, bad, conflict, notFound, loadJob, nextNumber, addTimeline, recomputeJob, storeFile, removeStoredFile, requireCap, isOfficeUser } from './rabsCore.js';
-import { ftInToMetres, roomDimensions, productQuantity, accessoryQuantity, type RoomDims, round2 } from './rabsCalc.js';
+import {
+  Ctx, bad, conflict, notFound, loadJob, nextNumber, addTimeline, recomputeJob, storeFile, removeStoredFile, requireCap, isOfficeUser,
+  ensureRoomCategories, getSettings
+} from './rabsCore.js';
+import { ftInToMetres, roomDimensions, productQuantity, accessoryQuantity, areaFromInput, type RoomDims, round2, round3 } from './rabsCalc.js';
 import { refreshDraftFromMeasurement } from './rabsQuotes.js';
+import { resolveLetterhead } from './rabsPdf.js';
 
 const R = {
   customers: () => AppDataSource.getRepository(RabsCustomer),
@@ -13,6 +18,7 @@ const R = {
   appts: () => AppDataSource.getRepository(RabsAppointment),
   meas: () => AppDataSource.getRepository(RabsMeasurement),
   rooms: () => AppDataSource.getRepository(RabsRoom),
+  roomCats: () => AppDataSource.getRepository(RabsRoomCategory),
   acc: () => AppDataSource.getRepository(RabsRoomAccessory),
   products: () => AppDataSource.getRepository(RabsProduct),
   files: () => AppDataSource.getRepository(RabsFile),
@@ -21,6 +27,14 @@ const R = {
 
 export function customerAddress(c: Pick<RabsCustomer, 'addressLine1' | 'addressLine2' | 'city' | 'postcode'>) {
   return [c.addressLine1, c.addressLine2, c.city, c.postcode].filter(Boolean).join(', ');
+}
+
+export function decorateRoom(r: RabsRoom) {
+  return {
+    ...r,
+    sqm: r.areaM2,
+    sqyd: r.areaSqyd
+  };
 }
 
 // ---- Customers / enquiries -----------------------------------------------
@@ -61,11 +75,12 @@ async function linkCoreCustomer(ctx: Ctx, c: RabsCustomer) {
 }
 
 export async function findDuplicateCustomers(ctx: Ctx, phone?: string | null, email?: string | null) {
+  requireCap(ctx, 'customers');
   const p = normPhone(phone);
   if (!p && !email) return [];
   const qb = R.customers().createQueryBuilder('c').where('c.organizationId = :org', { org: ctx.orgId });
   qb.andWhere(
-    "(" + [p ? "REPLACE(REPLACE(c.phone,' ',''),'-','') = :p" : null, email ? 'c.email = :e' : null].filter(Boolean).join(' OR ') + ')',
+    '(' + [p ? "REPLACE(REPLACE(c.phone,' ',''),'-','') = :p" : null, email ? 'c.email = :e' : null].filter(Boolean).join(' OR ') + ')',
     { p, e: email }
   );
   const found = await qb.limit(5).getMany();
@@ -152,11 +167,23 @@ export async function getCustomer(ctx: Ctx, id: string) {
 export interface NewJobInput {
   customerId: string;
   title?: string | null;
+  areaUnit?: AreaUnit | null;
   siteAddress?: string | null;
   requiresFitting?: boolean;
   requiresDelivery?: boolean;
   notes?: string | null;
   surveyorUserId?: string | null;
+  preferredDay?: string | null;
+  preferredSlot?: string | null;
+  customerAvailability?: string | null;
+  estimatedFittingHours?: number | null;
+  paymentDueDate?: string | null;
+  depositMode?: 'percent' | 'fixed' | 'none' | null;
+  depositPercent?: number | null;
+  depositFixedAmount?: number | null;
+  shippingMethod?: string | null;
+  shippingAddress?: string | null;
+  shippingCost?: number;
 }
 
 export async function createJob(ctx: Ctx, input: NewJobInput) {
@@ -164,6 +191,8 @@ export async function createJob(ctx: Ctx, input: NewJobInput) {
   const c = await R.customers().findOne({ where: { id: input.customerId, organizationId: ctx.orgId } });
   if (!c) throw notFound('Customer');
   const jobNumber = await nextNumber(ctx.orgId, 'job');
+  const reqDel = input.requiresDelivery ?? false;
+  const settings = await getSettings(ctx.orgId);
   const job = await R.jobs().save(
     R.jobs().create({
       organizationId: ctx.orgId,
@@ -171,11 +200,24 @@ export async function createJob(ctx: Ctx, input: NewJobInput) {
       rabsCustomerId: c.id,
       status: 'NEW',
       title: input.title?.trim() || null,
+      areaUnit: input.areaUnit ?? settings.defaultAreaUnit ?? 'm2',
       siteAddress: input.siteAddress?.trim() || null,
       requiresFitting: input.requiresFitting ?? true,
-      requiresDelivery: input.requiresDelivery ?? false,
+      requiresDelivery: reqDel,
+      shippingMethod: input.shippingMethod?.trim() || null,
+      shippingAddress: input.shippingAddress?.trim() || null,
+      shippingCost: round2(Number(input.shippingCost || 0)),
+      shippingStatus: reqDel ? 'pending' : 'not_required',
       notes: input.notes || null,
       surveyorUserId: input.surveyorUserId || null,
+      preferredDay: input.preferredDay || null,
+      preferredSlot: input.preferredSlot?.trim() || null,
+      customerAvailability: input.customerAvailability?.trim() || null,
+      estimatedFittingHours: input.estimatedFittingHours ?? null,
+      paymentDueDate: input.paymentDueDate || null,
+      depositMode: input.depositMode ?? null,
+      depositPercent: input.depositPercent ?? null,
+      depositFixedAmount: input.depositFixedAmount ?? null,
       materialsStatus: 'not_checked',
       hasIssue: false,
       totalAmount: 0,
@@ -194,27 +236,44 @@ export async function updateJob(ctx: Ctx, id: string, input: Partial<NewJobInput
   const job = await loadJob(ctx, id);
   const patch: Partial<RabsJob> = {};
   if (input.title !== undefined) patch.title = input.title?.trim() || null;
+  if (input.areaUnit !== undefined) patch.areaUnit = input.areaUnit;
   if (input.siteAddress !== undefined) patch.siteAddress = input.siteAddress?.trim() || null;
   if (input.notes !== undefined) patch.notes = input.notes || null;
   if (input.requiresFitting !== undefined) patch.requiresFitting = input.requiresFitting;
   if (input.requiresDelivery !== undefined) patch.requiresDelivery = input.requiresDelivery;
   if (input.surveyorUserId !== undefined) patch.surveyorUserId = input.surveyorUserId || null;
+  if (input.preferredDay !== undefined) patch.preferredDay = input.preferredDay || null;
+  if (input.preferredSlot !== undefined) patch.preferredSlot = input.preferredSlot?.trim() || null;
+  if (input.customerAvailability !== undefined) patch.customerAvailability = input.customerAvailability?.trim() || null;
+  if (input.estimatedFittingHours !== undefined) patch.estimatedFittingHours = input.estimatedFittingHours;
+  if (input.paymentDueDate !== undefined) patch.paymentDueDate = input.paymentDueDate || null;
+  if (input.depositMode !== undefined) patch.depositMode = input.depositMode;
+  if (input.depositPercent !== undefined) patch.depositPercent = input.depositPercent;
+  if (input.depositFixedAmount !== undefined) patch.depositFixedAmount = input.depositFixedAmount;
   if (patch.requiresFitting === false && patch.requiresDelivery === false) throw bad('A job needs fitting, delivery, or both');
   await R.jobs().update({ id: job.id }, patch);
   if (input.requiresFitting !== undefined || input.requiresDelivery !== undefined) {
     await addTimeline(ctx, job.id, 'job', `Work type updated: ${[(patch.requiresFitting ?? job.requiresFitting) && 'fitting', (patch.requiresDelivery ?? job.requiresDelivery) && 'delivery'].filter(Boolean).join(' + ')}`);
   }
+  if (input.depositMode !== undefined || input.depositPercent !== undefined || input.depositFixedAmount !== undefined) {
+    await addTimeline(ctx, job.id, 'job', 'Job deposit rule updated');
+  }
   return recomputeJob(ctx, job.id);
 }
 
-// ---- Appointments -----------------------------------------------------------
+// ---- Appointments & visit lifecycle ----------------------------------------
 
 export interface AppointmentInput {
   scheduledAt: string;
+  preferredDay?: string | null;
+  preferredSlot?: string | null;
+  slot?: string | null;
   durationMin?: number;
   purpose?: string;
   staffUserId?: string | null;
   notes?: string | null;
+  visitStage?: VisitStage;
+  customerNotes?: string | null;
 }
 
 export function parseDateTime(v: string, field = 'Date/time'): Date {
@@ -230,31 +289,50 @@ export async function createAppointment(ctx: Ctx, jobId: string, input: Appointm
   const job = await loadJob(ctx, jobId);
   if (job.closedAt) throw conflict('This job is closed');
   const when = parseDateTime(input.scheduledAt, 'Appointment date/time');
+  const preferredDay = input.preferredDay || when.toISOString().slice(0, 10);
+  const slotVal = input.slot?.trim() || input.preferredSlot?.trim() || null;
   const appt = await R.appts().save(
     R.appts().create({
       organizationId: ctx.orgId,
       jobId: job.id,
       scheduledAt: when,
+      preferredDay,
+      preferredSlot: input.preferredSlot?.trim() || slotVal,
+      slot: slotVal,
       durationMin: input.durationMin ?? 60,
       purpose: input.purpose || 'measure',
       staffUserId: input.staffUserId || null,
       notes: input.notes || null,
       status: 'booked',
+      visitStage: input.visitStage || 'scheduled',
+      requestedByCustomer: false,
+      customerNotes: input.customerNotes || null,
       createdBy: ctx.userId
     })
   );
-  if (input.staffUserId && !job.surveyorUserId) await R.jobs().update({ id: job.id }, { surveyorUserId: input.staffUserId });
-  await addTimeline(ctx, job.id, 'appointment', `Appointment booked for ${when.toLocaleString('en-GB', { timeZone: 'Europe/London', dateStyle: 'medium', timeStyle: 'short' })} (${appt.purpose})`);
+  const jobPatch: Partial<RabsJob> = {};
+  if (input.staffUserId && !job.surveyorUserId) jobPatch.surveyorUserId = input.staffUserId;
+  if (!job.preferredDay && preferredDay) jobPatch.preferredDay = preferredDay;
+  if (!job.preferredSlot && (input.preferredSlot || slotVal)) jobPatch.preferredSlot = input.preferredSlot || slotVal;
+  if (Object.keys(jobPatch).length) await R.jobs().update({ id: job.id }, jobPatch);
+
+  await addTimeline(
+    ctx,
+    job.id,
+    'appointment',
+    `Appointment booked for ${when.toLocaleString('en-GB', { timeZone: 'Europe/London', dateStyle: 'medium', timeStyle: 'short' })}${slotVal ? ` [${slotVal}]` : ''} (${appt.purpose})`
+  );
 
   try {
     const { upsertCalendarEvent } = await import('./rabsCalendar.js');
-    const { notifyEmail } = await import('./rabsNotify.js');
+    const { notifyEmail, notifyWhatsApp, whatsappTemplates } = await import('./rabsNotify.js');
     const end = new Date(when.getTime() + (appt.durationMin || 60) * 60_000);
     const cust = await R.customers().findOne({ where: { id: job.rabsCustomerId as any } });
+    const addr = job.siteAddress || (cust ? customerAddress(cust) : '');
     const cal = await upsertCalendarEvent({
       summary: `RABS ${appt.purpose}: ${cust?.name || job.jobNumber}`,
       description: `Job ${job.jobNumber}\n${appt.notes || ''}`,
-      location: [cust?.addressLine1, cust?.city, cust?.postcode].filter(Boolean).join(', '),
+      location: addr,
       startIso: when.toISOString(),
       endIso: end.toISOString()
     });
@@ -263,9 +341,23 @@ export async function createAppointment(ctx: Ctx, jobId: string, input: Appointm
       await notifyEmail({
         to: cust.email,
         subject: `Appointment confirmed — ${when.toLocaleString('en-GB', { timeZone: 'Europe/London' })}`,
-        html: `<p>Hi ${cust.name},</p><p>Your ${appt.purpose} appointment is booked for <strong>${when.toLocaleString('en-GB', { timeZone: 'Europe/London', dateStyle: 'full', timeStyle: 'short' })}</strong>.</p>`,
+        html: `<p>Hi ${cust.name},</p><p>Your ${appt.purpose} appointment is booked for <strong>${when.toLocaleString('en-GB', { timeZone: 'Europe/London', dateStyle: 'full', timeStyle: 'short' })}</strong>${slotVal ? ` (${slotVal})` : ''}.</p>`,
         text: `Your ${appt.purpose} appointment is booked for ${when.toISOString()}.`
       });
+    }
+    if (cust?.phone) {
+      const settings = await getSettings(ctx.orgId);
+      const lh = resolveLetterhead(settings);
+      const tpl = whatsappTemplates.appointmentBooked({
+        customerName: cust.name,
+        jobNumber: job.jobNumber,
+        date: when.toLocaleDateString('en-GB', { timeZone: 'Europe/London', dateStyle: 'medium' }),
+        slot: slotVal || when.toLocaleTimeString('en-GB', { timeZone: 'Europe/London', timeStyle: 'short' }),
+        address: addr,
+        businessName: lh.businessName || undefined
+      });
+      const wa = await notifyWhatsApp({ to: cust.phone, ...tpl });
+      if (wa.sent) await addTimeline(ctx, job.id, 'notification', `WhatsApp appointment confirmation sent to ${cust.phone}`);
     }
   } catch (e: any) {
     console.warn('[createAppointment] calendar/notify', e?.message || e);
@@ -281,21 +373,95 @@ export async function updateAppointment(ctx: Ctx, id: string, input: Partial<App
   if (!appt) throw notFound('Appointment');
   const patch: Partial<RabsAppointment> = {};
   if (input.scheduledAt) patch.scheduledAt = parseDateTime(input.scheduledAt, 'Appointment date/time');
+  if (input.preferredDay !== undefined) patch.preferredDay = input.preferredDay || null;
+  if (input.preferredSlot !== undefined) patch.preferredSlot = input.preferredSlot?.trim() || null;
+  if (input.slot !== undefined) patch.slot = input.slot?.trim() || null;
   if (input.durationMin !== undefined) patch.durationMin = input.durationMin;
   if (input.purpose) patch.purpose = input.purpose;
   if (input.staffUserId !== undefined) patch.staffUserId = input.staffUserId || null;
   if (input.notes !== undefined) patch.notes = input.notes || null;
+  if (input.customerNotes !== undefined) patch.customerNotes = input.customerNotes || null;
   if (input.status) patch.status = input.status;
-  await R.appts().update({ id }, patch);
+  if (input.visitStage) {
+    await setVisitStage(ctx, { appointmentId: appt.id, stage: input.visitStage, notes: input.notes });
+  }
+  if (Object.keys(patch).length) await R.appts().update({ id }, patch);
   const msg = input.status === 'cancelled' ? 'Appointment cancelled' : input.scheduledAt ? 'Appointment rescheduled' : 'Appointment updated';
   await addTimeline(ctx, appt.jobId, 'appointment', msg);
   await recomputeJob(ctx, appt.jobId);
   return R.appts().findOneOrFail({ where: { id } });
 }
 
+const VISIT_STAGE_LABEL: Record<VisitStage, string> = {
+  scheduled: 'Scheduled',
+  dispatched: 'Team dispatched for measurement',
+  arrived: 'Team arrived on site',
+  measured: 'Measurement done',
+  work_in_progress: 'Work in progress / carried out',
+  completed: 'Visit completed',
+  cancelled: 'Visit cancelled'
+};
+
+export async function setVisitStage(
+  ctx: Ctx,
+  opts: { appointmentId?: string; jobId?: string; stage: VisitStage; notes?: string | null }
+) {
+  requireCap(ctx, 'appointments', 'measure', 'fieldwork', 'bookings');
+  let appt: RabsAppointment | null = null;
+  if (opts.appointmentId) {
+    appt = await R.appts().findOne({ where: { id: opts.appointmentId, organizationId: ctx.orgId } });
+    if (!appt) throw notFound('Appointment');
+  } else if (opts.jobId) {
+    await loadJob(ctx, opts.jobId);
+    appt = await R.appts().findOne({ where: { jobId: opts.jobId, organizationId: ctx.orgId }, order: { id: 'DESC' } });
+  }
+  const jobId = appt ? appt.jobId : opts.jobId;
+  if (!jobId) throw bad('Provide appointmentId or jobId');
+  const job = await loadJob(ctx, jobId);
+
+  const now = new Date();
+  const apptPatch: Partial<RabsAppointment> = { visitStage: opts.stage };
+  const jobPatch: Partial<RabsJob> = {};
+
+  if (opts.stage === 'dispatched') {
+    apptPatch.dispatchedAt = appt?.dispatchedAt ?? now;
+    jobPatch.dispatchedAt = job.dispatchedAt ?? now;
+  } else if (opts.stage === 'arrived') {
+    apptPatch.arrivedAt = appt?.arrivedAt ?? now;
+    jobPatch.arrivedAt = job.arrivedAt ?? now;
+  } else if (opts.stage === 'measured') {
+    apptPatch.measuredAt = appt?.measuredAt ?? now;
+    jobPatch.measuredAt = job.measuredAt ?? now;
+  } else if (opts.stage === 'work_in_progress') {
+    apptPatch.workStartedAt = appt?.workStartedAt ?? now;
+    jobPatch.workStartedAt = job.workStartedAt ?? now;
+  } else if (opts.stage === 'completed') {
+    apptPatch.completedAt = now;
+    apptPatch.status = 'done';
+  } else if (opts.stage === 'cancelled') {
+    apptPatch.status = 'cancelled';
+  }
+
+  if (appt) await R.appts().update({ id: appt.id }, apptPatch);
+  if (Object.keys(jobPatch).length) await R.jobs().update({ id: job.id }, jobPatch);
+
+  await addTimeline(
+    ctx,
+    job.id,
+    'visit_stage',
+    `${VISIT_STAGE_LABEL[opts.stage]}${opts.notes ? `: ${opts.notes.trim()}` : ''}`,
+    { stage: opts.stage, appointmentId: appt?.id ?? null, at: now.toISOString() }
+  );
+
+  const freshJob = await recomputeJob(ctx, job.id);
+  const freshAppt = appt ? await R.appts().findOneOrFail({ where: { id: appt.id } }) : null;
+  return { job: freshJob, appointment: freshAppt };
+}
+
 export async function listAppointments(ctx: Ctx, from?: string, to?: string, staffUserId?: string) {
   requireCap(ctx, 'appointments', 'fieldwork');
-  if (!isOfficeUser(ctx)) staffUserId = ctx.userId;
+  const office = isOfficeUser(ctx);
+  if (!office) staffUserId = ctx.userId;
   const params: unknown[] = [ctx.orgId];
   let where = 'a.organization_id = ? AND a.status <> "cancelled"';
   if (from) {
@@ -310,11 +476,14 @@ export async function listAppointments(ctx: Ctx, from?: string, to?: string, sta
     where += ' AND a.staff_user_id = ?';
     params.push(staffUserId);
   }
-  return AppDataSource.query(
-    `SELECT a.id, a.job_id jobId, a.scheduled_at scheduledAt, a.duration_min durationMin, a.purpose, a.status, a.notes,
+  const rows = await AppDataSource.query(
+    `SELECT a.id, a.job_id jobId, a.scheduled_at scheduledAt, a.preferred_day preferredDay, a.preferred_slot preferredSlot, a.slot,
+            a.duration_min durationMin, a.purpose, a.status, a.visit_stage visitStage,
+            a.dispatched_at dispatchedAt, a.arrived_at arrivedAt, a.measured_at measuredAt, a.work_started_at workStartedAt, a.completed_at completedAt,
+            a.requested_by_customer requestedByCustomer, a.customer_notes customerNotes, a.notes,
             a.staff_user_id staffUserId, TRIM(CONCAT(COALESCE(u.first_name,''),' ',COALESCE(u.last_name,''))) staffName,
             j.job_number jobNumber, j.status jobStatus, c.name customerName, c.phone customerPhone,
-            CONCAT_WS(', ', c.address_line1, c.city, c.postcode) address
+            COALESCE(j.site_address, CONCAT_WS(', ', c.address_line1, c.city, c.postcode)) address
        FROM rabs_appointments a
        JOIN rabs_jobs j ON j.id = a.job_id
        JOIN rabs_customers c ON c.id = j.rabs_customer_id
@@ -323,6 +492,11 @@ export async function listAppointments(ctx: Ctx, from?: string, to?: string, sta
       ORDER BY a.scheduled_at ASC LIMIT 500`,
     params
   );
+  if (office) return rows;
+  return rows.map((r: any) => ({
+    ...r,
+    customerName: String(r.customerName || '').trim().split(/\s+/)[0] || 'Customer'
+  }));
 }
 
 // ---- Measurement & rooms ---------------------------------------------------
@@ -344,13 +518,23 @@ export async function startMeasurement(ctx: Ctx, jobId: string, appointmentId?: 
     await addTimeline(ctx, job.id, 'measurement', 'Measurement started');
   }
   const openAppt = await R.appts().findOne({ where: { jobId: job.id, status: 'booked' }, order: { scheduledAt: 'ASC' } });
-  if (openAppt && (!appointmentId || appointmentId === openAppt.id)) await R.appts().update({ id: openAppt.id }, { status: 'done' });
+  if (openAppt && (!appointmentId || appointmentId === openAppt.id)) {
+    const now = new Date();
+    await R.appts().update({ id: openAppt.id }, { status: 'done', visitStage: 'measured', measuredAt: openAppt.measuredAt ?? now });
+    if (!job.measuredAt) await R.jobs().update({ id: job.id }, { measuredAt: now });
+  }
   return m;
 }
 
 export interface RoomInput {
-  name: string;
+  name?: string;
+  roomCategoryId?: string | null;
+  categoryName?: string | null;
   unitInput: 'm' | 'ftin';
+  areaUnit?: AreaUnit;
+  areaInput?: number | null;
+  areaM2?: number | null;
+  areaSqyd?: number | null;
   lengthM?: number | null;
   widthM?: number | null;
   lengthFt?: number | null;
@@ -367,12 +551,53 @@ export interface RoomInput {
 
 const ZERO_DIMS: RoomDims = { lengthM: 0, widthM: 0, areaM2: 0, areaSqyd: 0, perimeterM: 0 };
 
-export function resolveDims(input: Pick<RoomInput, 'unitInput' | 'lengthM' | 'widthM' | 'lengthFt' | 'lengthIn' | 'widthFt' | 'widthIn'>, allowEmpty: boolean) {
+export function resolveDims(
+  input: Pick<RoomInput, 'unitInput' | 'lengthM' | 'widthM' | 'lengthFt' | 'lengthIn' | 'widthFt' | 'widthIn' | 'areaUnit' | 'areaInput' | 'areaM2' | 'areaSqyd'>,
+  allowEmpty: boolean
+): RoomDims & { areaUnit: AreaUnit; originalArea: number } {
+  const prefUnit: AreaUnit = input.areaUnit === 'sqyd' || (input.areaSqyd && !input.areaM2 && !input.areaInput) ? 'sqyd' : 'm2';
+  const hasLW =
+    input.unitInput === 'ftin'
+      ? [input.lengthFt, input.lengthIn, input.widthFt, input.widthIn].some((v) => v !== null && v !== undefined && Number(v) > 0)
+      : Number(input.lengthM || 0) > 0 || Number(input.widthM || 0) > 0;
+
+  if (!hasLW) {
+    const directArea =
+      input.areaInput !== undefined && input.areaInput !== null && Number(input.areaInput) > 0
+        ? Number(input.areaInput)
+        : input.areaSqyd !== undefined && input.areaSqyd !== null && Number(input.areaSqyd) > 0
+          ? Number(input.areaSqyd)
+          : input.areaM2 !== undefined && input.areaM2 !== null && Number(input.areaM2) > 0
+            ? Number(input.areaM2)
+            : 0;
+    const directUnit: AreaUnit =
+      input.areaInput !== undefined && input.areaInput !== null
+        ? prefUnit
+        : input.areaSqyd !== undefined && input.areaSqyd !== null && Number(input.areaSqyd) > 0
+          ? 'sqyd'
+          : 'm2';
+    if (directArea > 0) {
+      if (directArea > 10000) throw bad('Area must be 10,000 or less');
+      const conv = areaFromInput(directArea, directUnit);
+      const side = round3(Math.sqrt(conv.areaM2));
+      return {
+        lengthM: side,
+        widthM: round3(conv.areaM2 / side),
+        areaM2: conv.areaM2,
+        areaSqyd: conv.areaSqyd,
+        perimeterM: round2(4 * side),
+        areaUnit: conv.areaUnit,
+        originalArea: conv.originalArea
+      };
+    }
+    if (allowEmpty) return { ...ZERO_DIMS, areaUnit: prefUnit, originalArea: 0 };
+  }
+
   let l = 0;
   let w = 0;
   if (input.unitInput === 'ftin') {
     const hasAny = [input.lengthFt, input.lengthIn, input.widthFt, input.widthIn].some((v) => v !== null && v !== undefined && Number(v) > 0);
-    if (!hasAny && allowEmpty) return ZERO_DIMS;
+    if (!hasAny && allowEmpty) return { ...ZERO_DIMS, areaUnit: prefUnit, originalArea: 0 };
     try {
       l = ftInToMetres(Number(input.lengthFt || 0), Number(input.lengthIn || 0));
       w = ftInToMetres(Number(input.widthFt || 0), Number(input.widthIn || 0));
@@ -382,13 +607,46 @@ export function resolveDims(input: Pick<RoomInput, 'unitInput' | 'lengthM' | 'wi
   } else {
     l = Number(input.lengthM || 0);
     w = Number(input.widthM || 0);
-    if (!(l > 0) && !(w > 0) && allowEmpty) return ZERO_DIMS;
+    if (!(l > 0) && !(w > 0) && allowEmpty) return { ...ZERO_DIMS, areaUnit: prefUnit, originalArea: 0 };
   }
   try {
-    return roomDimensions(l, w);
+    const d = roomDimensions(l, w);
+    return {
+      ...d,
+      areaUnit: prefUnit,
+      originalArea: prefUnit === 'sqyd' ? d.areaSqyd : d.areaM2
+    };
   } catch (e: any) {
     throw bad(e.message);
   }
+}
+
+async function resolveRoomCategory(ctx: Ctx, input: { roomCategoryId?: string | null; categoryName?: string | null; name?: string | null }) {
+  const cats = await ensureRoomCategories(ctx.orgId);
+  let roomCategoryId: string | null = null;
+  let categoryName: string | null = null;
+  if (input.roomCategoryId) {
+    const found = cats.find((c) => c.id === String(input.roomCategoryId));
+    if (!found) throw bad('Selected room category not found');
+    roomCategoryId = found.id;
+    categoryName = found.name;
+  } else if (input.categoryName?.trim()) {
+    const match = cats.find((c) => c.name.toLowerCase() === input.categoryName!.trim().toLowerCase());
+    if (match) {
+      roomCategoryId = match.id;
+      categoryName = match.name;
+    } else {
+      categoryName = input.categoryName.trim();
+    }
+  } else if (input.name?.trim()) {
+    const match = cats.find((c) => c.name.toLowerCase() === input.name!.trim().toLowerCase());
+    if (match) {
+      roomCategoryId = match.id;
+      categoryName = match.name;
+    }
+  }
+  const finalName = input.name?.trim() || categoryName || 'Room';
+  return { roomCategoryId, categoryName, name: finalName };
 }
 
 /** Accessories applicable to a product's category, with suggested quantities for the room. */
@@ -402,6 +660,7 @@ export async function suggestAccessories(ctx: Ctx, product: RabsProduct | null, 
       name: a.name,
       unit: a.unit,
       sellPrice: a.sellPrice,
+      defaultPrice: a.sellPrice,
       defaultSelected: a.defaultSelected,
       suggestedQty: dims.areaM2 > 0 || a.accessoryBasis === 'each' || a.accessoryBasis === 'door' ? accessoryQuantity(a, dims, doors) : 1
     }));
@@ -410,10 +669,12 @@ export async function suggestAccessories(ctx: Ctx, product: RabsProduct | null, 
 export async function calcRoomPreview(ctx: Ctx, input: RoomInput) {
   const product = input.productId ? await R.products().findOne({ where: { id: input.productId, organizationId: ctx.orgId } }) : null;
   const perItem = product?.calcMethod === 'per_item';
-  const dims = resolveDims(input, perItem || !product);
+  const settings = await getSettings(ctx.orgId);
+  const cat = await resolveRoomCategory(ctx, input);
+  const dims = resolveDims({ ...input, areaUnit: input.areaUnit ?? settings.defaultAreaUnit ?? 'm2' }, perItem || !product);
   let productQty: number | null = null;
   if (product) {
-    if (!perItem && dims.areaM2 <= 0) throw bad('Enter the room length and width');
+    if (!perItem && dims.areaM2 <= 0) throw bad('Enter the room length and width or area');
     try {
       productQty = input.productQty ?? productQuantity(product, dims);
     } catch (e: any) {
@@ -421,7 +682,15 @@ export async function calcRoomPreview(ctx: Ctx, input: RoomInput) {
     }
   }
   const accessories = product && product.kind === 'flooring' ? await suggestAccessories(ctx, product, dims, input.doors ?? 1) : [];
-  return { ...dims, productQty, productUnit: product?.unit ?? null, accessories };
+  return {
+    ...dims,
+    sqm: dims.areaM2,
+    sqyd: dims.areaSqyd,
+    ...cat,
+    productQty,
+    productUnit: product?.unit ?? null,
+    accessories
+  };
 }
 
 async function saveRoomAccessories(ctx: Ctx, room: RabsRoom, product: RabsProduct | null, dims: RoomDims, accessories?: RoomInput['accessories']) {
@@ -450,25 +719,35 @@ export async function addRoom(ctx: Ctx, measurementId: string, input: RoomInput)
   requireCap(ctx, 'measure');
   const m = await R.meas().findOne({ where: { id: measurementId, organizationId: ctx.orgId } });
   if (!m) throw notFound('Measurement');
-  await loadJob(ctx, m.jobId);
+  const job = await loadJob(ctx, m.jobId);
   await assertMeasurementEditable(m.jobId);
   const product = input.productId ? await R.products().findOne({ where: { id: input.productId, organizationId: ctx.orgId, isActive: true } }) : null;
   if (input.productId && !product) throw bad('Selected product is not in the catalogue');
   const perItem = product?.calcMethod === 'per_item';
-  const dims = resolveDims(input, perItem || !product);
-  if (product && !perItem && dims.areaM2 <= 0) throw bad('Enter the room length and width');
+  const defaultUnit: AreaUnit = input.areaUnit ?? job.areaUnit ?? ctx.settings.defaultAreaUnit ?? 'm2';
+  const dims = resolveDims({ ...input, areaUnit: defaultUnit }, perItem || !product);
+  if (product && !perItem && dims.areaM2 <= 0) throw bad('Enter the room length and width or area');
+  const cat = await resolveRoomCategory(ctx, input);
   const order = Number((await AppDataSource.query('SELECT COALESCE(MAX(sort_order),0)+1 n FROM rabs_rooms WHERE measurement_id = ?', [m.id]))[0].n);
   const room = await R.rooms().save(
     R.rooms().create({
       measurementId: m.id,
       jobId: m.jobId,
-      name: input.name.trim(),
-      unitInput: input.unitInput,
+      roomCategoryId: cat.roomCategoryId,
+      categoryName: cat.categoryName,
+      name: cat.name,
+      unitInput: input.unitInput || 'm',
+      areaUnit: dims.areaUnit,
       lengthFt: input.unitInput === 'ftin' ? Number(input.lengthFt || 0) : null,
       lengthIn: input.unitInput === 'ftin' ? Number(input.lengthIn || 0) : null,
       widthFt: input.unitInput === 'ftin' ? Number(input.widthFt || 0) : null,
       widthIn: input.unitInput === 'ftin' ? Number(input.widthIn || 0) : null,
-      ...dims,
+      lengthM: dims.lengthM,
+      widthM: dims.widthM,
+      areaM2: dims.areaM2,
+      areaSqyd: dims.areaSqyd,
+      originalArea: dims.originalArea,
+      perimeterM: dims.perimeterM,
       doors: input.doors ?? 1,
       stairs: input.stairs ?? 0,
       productId: product?.id ?? null,
@@ -478,10 +757,10 @@ export async function addRoom(ctx: Ctx, measurementId: string, input: RoomInput)
     })
   );
   await saveRoomAccessories(ctx, room, product, dims, input.accessories);
-  await addTimeline(ctx, m.jobId, 'room', `Room added: ${room.name}${dims.areaM2 ? ` ${dims.lengthM}m × ${dims.widthM}m (${dims.areaM2} m²)` : ''}${product ? ` — ${product.name}` : ''}`);
+  await addTimeline(ctx, m.jobId, 'room', `Room added: ${room.name}${dims.areaM2 ? ` (${dims.areaM2} m² / ${dims.areaSqyd} sq yd)` : ''}${product ? ` — ${product.name}` : ''}`);
   await refreshDraftFromMeasurement(ctx, m.jobId);
   await recomputeJob(ctx, m.jobId);
-  return room;
+  return decorateRoom(room);
 }
 
 export async function updateRoom(ctx: Ctx, roomId: string, input: Partial<RoomInput>) {
@@ -490,11 +769,25 @@ export async function updateRoom(ctx: Ctx, roomId: string, input: Partial<RoomIn
   if (!room) throw notFound('Room');
   await loadJob(ctx, room.jobId);
   await assertMeasurementEditable(room.jobId);
+  const cat =
+    input.roomCategoryId !== undefined || input.categoryName !== undefined || input.name !== undefined
+      ? await resolveRoomCategory(ctx, {
+          roomCategoryId: input.roomCategoryId !== undefined ? input.roomCategoryId : room.roomCategoryId,
+          categoryName: input.categoryName !== undefined ? input.categoryName : room.categoryName,
+          name: input.name ?? room.name
+        })
+      : { roomCategoryId: room.roomCategoryId, categoryName: room.categoryName, name: room.name };
+
+  const hasDirectArea = input.areaInput !== undefined || input.areaM2 !== undefined || input.areaSqyd !== undefined;
   const merged: RoomInput = {
-    name: input.name ?? room.name,
+    name: cat.name,
     unitInput: input.unitInput ?? room.unitInput,
-    lengthM: input.lengthM ?? room.lengthM,
-    widthM: input.widthM ?? room.widthM,
+    areaUnit: input.areaUnit ?? room.areaUnit ?? 'm2',
+    areaInput: input.areaInput,
+    areaM2: input.areaM2,
+    areaSqyd: input.areaSqyd,
+    lengthM: hasDirectArea && input.lengthM === undefined ? null : (input.lengthM ?? room.lengthM),
+    widthM: hasDirectArea && input.widthM === undefined ? null : (input.widthM ?? room.widthM),
     lengthFt: input.lengthFt ?? room.lengthFt,
     lengthIn: input.lengthIn ?? room.lengthIn,
     widthFt: input.widthFt ?? room.widthFt,
@@ -509,17 +802,25 @@ export async function updateRoom(ctx: Ctx, roomId: string, input: Partial<RoomIn
   if (merged.productId && !product) throw bad('Selected product is not in the catalogue');
   const perItem = product?.calcMethod === 'per_item';
   const dims = resolveDims(merged, perItem || !product);
-  if (product && !perItem && dims.areaM2 <= 0) throw bad('Enter the room length and width');
+  if (product && !perItem && dims.areaM2 <= 0) throw bad('Enter the room length and width or area');
   await R.rooms().update(
     { id: room.id },
     {
-      name: merged.name.trim(),
+      roomCategoryId: cat.roomCategoryId,
+      categoryName: cat.categoryName,
+      name: cat.name,
       unitInput: merged.unitInput,
+      areaUnit: dims.areaUnit,
       lengthFt: merged.unitInput === 'ftin' ? Number(merged.lengthFt || 0) : null,
       lengthIn: merged.unitInput === 'ftin' ? Number(merged.lengthIn || 0) : null,
       widthFt: merged.unitInput === 'ftin' ? Number(merged.widthFt || 0) : null,
       widthIn: merged.unitInput === 'ftin' ? Number(merged.widthIn || 0) : null,
-      ...dims,
+      lengthM: dims.lengthM,
+      widthM: dims.widthM,
+      areaM2: dims.areaM2,
+      areaSqyd: dims.areaSqyd,
+      originalArea: dims.originalArea,
+      perimeterM: dims.perimeterM,
       doors: merged.doors ?? 1,
       stairs: merged.stairs ?? 0,
       productId: product?.id ?? null,
@@ -532,7 +833,7 @@ export async function updateRoom(ctx: Ctx, roomId: string, input: Partial<RoomIn
   await addTimeline(ctx, room.jobId, 'room', `Room updated: ${fresh.name}`);
   await refreshDraftFromMeasurement(ctx, room.jobId);
   await recomputeJob(ctx, room.jobId);
-  return fresh;
+  return decorateRoom(fresh);
 }
 
 export async function deleteRoom(ctx: Ctx, roomId: string) {
@@ -559,10 +860,10 @@ export async function addRoomPhotos(ctx: Ctx, roomId: string, files: Express.Mul
   if (!files?.length) throw bad('Choose at least one photo');
   const saved: RabsFile[] = [];
   for (const f of files) {
-    const { url, key } = await storeFile(ctx.orgId, `jobs/${room.jobId}/rooms`, f, { imagesOnly: true });
+    const { url, key, mimeType, sizeBytes } = await storeFile(ctx.orgId, `jobs/${room.jobId}/rooms`, f, { imagesOnly: true, maxMb: 50 });
     saved.push(
       await R.files().save(
-        R.files().create({ organizationId: ctx.orgId, jobId: room.jobId, roomId: room.id, kind: 'room_photo', url, storageKey: key, mimeType: f.mimetype, sizeBytes: f.size, uploadedBy: ctx.userId })
+        R.files().create({ organizationId: ctx.orgId, jobId: room.jobId, roomId: room.id, kind: 'room_photo', url, storageKey: key, mimeType, sizeBytes, uploadedBy: ctx.userId })
       )
     );
   }
@@ -570,20 +871,40 @@ export async function addRoomPhotos(ctx: Ctx, roomId: string, files: Express.Mul
   return saved;
 }
 
-export async function addJobFiles(ctx: Ctx, jobId: string, files: Express.Multer.File[], kind: 'document' | 'other' = 'document', caption?: string) {
+export async function addJobFiles(ctx: Ctx, jobId: string, files: Express.Multer.File[], kind: RabsFile['kind'] = 'document', caption?: string) {
   const job = await loadJob(ctx, jobId);
   if (!files?.length) throw bad('Choose a file to upload');
   const saved: RabsFile[] = [];
   for (const f of files) {
-    const { url, key } = await storeFile(ctx.orgId, `jobs/${job.id}/docs`, f, { maxMb: 20 });
+    const { url, key, mimeType, sizeBytes } = await storeFile(ctx.orgId, `jobs/${job.id}/docs`, f, { maxMb: 50 });
     saved.push(
       await R.files().save(
-        R.files().create({ organizationId: ctx.orgId, jobId: job.id, kind, url, storageKey: key, mimeType: f.mimetype, sizeBytes: f.size, caption: caption || f.originalname.slice(0, 255), uploadedBy: ctx.userId })
+        R.files().create({ organizationId: ctx.orgId, jobId: job.id, kind, url, storageKey: key, mimeType, sizeBytes, caption: caption || f.originalname.slice(0, 255), uploadedBy: ctx.userId })
       )
     );
   }
-  await addTimeline(ctx, job.id, 'document', `${saved.length} document(s) attached`);
+  await addTimeline(ctx, job.id, 'document', `${saved.length} file(s) attached`);
   return saved;
+}
+
+export async function uploadGenericFiles(
+  ctx: Ctx,
+  files: Express.Multer.File[],
+  opts: { jobId?: string; kind?: string; caption?: string; imagesOnly?: boolean } = {}
+) {
+  if (!files?.length) throw bad('Choose a file to upload');
+  if (opts.jobId) {
+    const allowedKinds = new Set(['room_photo', 'before', 'after', 'document', 'other']);
+    const kind = allowedKinds.has(String(opts.kind)) ? String(opts.kind) : 'other';
+    const saved = await addJobFiles(ctx, opts.jobId, files, kind, opts.caption);
+    return { files: saved, url: saved[0]?.url ?? null, urls: saved.map((s) => s.url) };
+  }
+  const uploaded: Array<{ url: string; key: string; mimeType: string; sizeBytes: number; originalname: string }> = [];
+  for (const f of files) {
+    const res = await storeFile(ctx.orgId, 'uploads', f, { imagesOnly: opts.imagesOnly, maxMb: 50 });
+    uploaded.push({ ...res, originalname: f.originalname });
+  }
+  return { files: uploaded, url: uploaded[0]?.url ?? null, urls: uploaded.map((u) => u.url) };
 }
 
 export async function deleteFile(ctx: Ctx, fileId: string) {

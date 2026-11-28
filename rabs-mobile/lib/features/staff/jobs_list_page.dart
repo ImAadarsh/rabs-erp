@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api_client.dart';
 import '../../core/theme.dart';
+import '../../shared/responsive.dart';
 import '../../shared/widgets.dart';
 
 class JobsListPage extends ConsumerStatefulWidget {
@@ -60,14 +61,25 @@ class _JobsListPageState extends ConsumerState<JobsListPage> {
     }).toList();
   }
 
+  Widget _tile(Map j) => Card(
+        margin: const EdgeInsets.only(bottom: 8),
+        child: ListTile(
+          minVerticalPadding: 12,
+          title: Text(joinClean([j['jobNumber'], j['customerName']]), style: const TextStyle(fontWeight: FontWeight.w800)),
+          subtitle: Padding(padding: const EdgeInsets.only(top: 2), child: Text(nz(j['address'] ?? j['siteAddress'], ''))),
+          trailing: Row(mainAxisSize: MainAxisSize.min, children: [StatusChip.fromJob(j), const SizedBox(width: 2), const Icon(Icons.chevron_right, color: RabsTheme.brand)]),
+          onTap: () => context.push('/staff/jobs/${j['id']}'),
+        ),
+      );
+
   @override
   Widget build(BuildContext context) {
     final rows = _filtered;
     return SafeArea(
       child: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+        child: PageBody(
+          maxWidth: 1100,
           children: [
             const BrandHeader(subtitle: 'Every live job — tap one to see the next step'),
             const SizedBox(height: 12),
@@ -99,19 +111,10 @@ class _JobsListPageState extends ConsumerState<JobsListPage> {
               ),
             if (!_loading && _jobs.isNotEmpty && rows.isEmpty)
               const EmptyState('No jobs match that filter', hint: 'Clear the filter to see everything again.'),
-            for (final j in rows)
-              Card(
-                margin: const EdgeInsets.only(bottom: 8),
-                child: ListTile(
-                  title: Text(
-                    joinClean([(j as Map)['jobNumber'], j['customerName']]),
-                    style: const TextStyle(fontWeight: FontWeight.w800),
-                  ),
-                  subtitle: Text(joinClean([humanStatus(j['statusLabel'] ?? j['status']), j['address'] ?? j['siteAddress']])),
-                  trailing: const Icon(Icons.chevron_right, color: RabsTheme.brand),
-                  onTap: () => context.push('/staff/jobs/${j['id']}'),
-                ),
-              ),
+            TwoColumn(
+              left: [for (var i = 0; i < rows.length; i += 2) _tile(rows[i] as Map)],
+              right: [for (var i = 1; i < rows.length; i += 2) _tile(rows[i] as Map)],
+            ),
           ],
         ),
       ),

@@ -1,0 +1,9 @@
+Section,Feature,Detail,Fields and data,Rules,Source
+2 Appointment,Book the appointment from the customer,Appointment uses the customer record automatically. Staff do not type the customer or address again.,"Date, time, purpose, assigned staff, notes",Inherits customer and job address.,Screenshot flow
+2 Appointment,Measurement booking,The agreed pipeline stage after Enquiry is Measurement Booking.,"Booking type, date and time, assigned staff, location or address, notes, status, customer and job reference",Booking record is stored against the job.,Addendum pipeline
+2 Appointment,Google Calendar event,Creating a measurement booking creates one linked Google Calendar event.,Google Calendar event ID stored on the booking,Reschedule and cancel update that same event. They must not create a second event.,Addendum section 2
+2 Appointment,Change a booking,A change updates the ERP booking and Google Calendar together.,"New date, time, staff, address, notes",Then the configured internal reminder and customer reminder run.,Addendum section 2
+2 Appointment,Customer message for a booking,Booking confirmations and reminders may be sent to the customer.,Configured customer event,Only explicitly configured customer events send a message.,Addendum section 1
+2 Appointment,Next action on an appointment,The screen shows one large next button.,Button label: NEXT: START MEASUREMENT,Staff should not have to decide where to go next.,Screenshot next-action table
+2 Appointment,Status colour,Appointment status is blue.,Status = Appointment,Colour comes from the central status list.,Screenshot status bar
+2 Appointment,Staff schedule,The measurement task can be assigned to a member of staff and appears on that person's schedule.,Assigned staff or fitter,"HR scheduling is mandatory, not a later extra.",Addendum section 9

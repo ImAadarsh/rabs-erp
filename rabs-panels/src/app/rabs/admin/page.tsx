@@ -6,10 +6,19 @@ import { toast } from 'sonner';
 import { Plus, Pencil } from 'lucide-react';
 import clsx from 'clsx';
 import { useRabs } from '@/components/rabs/shell';
-import { Btn, Card, Empty, Field, Modal, Spinner, StatusBadge, Tabs, Toggle, inputCls, textareaCls } from '@/components/rabs/ui';
+import { Btn, Card, Empty, Field, Modal, Spinner, Tabs, Toggle, inputCls } from '@/components/rabs/ui';
+import { StatusesPanel } from '@/components/rabs/admin/statuses-panel';
+import { MediaPolicyPanel } from '@/components/rabs/admin/media-policy-panel';
+import { RoomCategoriesPanel } from '@/components/rabs/admin/room-categories-panel';
+import { AccessoriesPanel } from '@/components/rabs/admin/accessories-panel';
+import { LetterheadPanel } from '@/components/rabs/admin/letterhead-panel';
+import { NotificationsPanel } from '@/components/rabs/admin/notifications-panel';
+import { ShippingPanel } from '@/components/rabs/admin/shipping-panel';
+import { Notice } from '@/components/rabs/admin/kit';
+import { RemindersCard, SlotsCard } from '@/components/rabs/admin/settings-extras';
 import { rabs, errMsg, gbp, num, fmtDateTime, UNIT_LABEL } from '@/lib/rabs-api';
 
-type Tab = 'settings' | 'statuses' | 'products' | 'labour' | 'permissions' | 'staff' | 'audit';
+type Tab = 'settings' | 'letterhead' | 'media' | 'rooms' | 'accessories' | 'notifications' | 'shipping' | 'statuses' | 'products' | 'labour' | 'permissions' | 'staff' | 'audit';
 
 export default function AdminPage() {
   const { can } = useRabs();
@@ -19,10 +28,17 @@ export default function AdminPage() {
     <div className="space-y-4">
       <h1 className="text-2xl font-extrabold tracking-tight">Admin</h1>
       <Tabs<Tab>
+        wrap
         value={tab}
         onChange={setTab}
         tabs={[
           { key: 'settings', label: 'Settings' },
+          { key: 'letterhead', label: 'Letterhead' },
+          { key: 'media', label: 'Photo rules' },
+          { key: 'rooms', label: 'Rooms & areas' },
+          { key: 'accessories', label: 'Accessories' },
+          { key: 'notifications', label: 'Notifications' },
+          { key: 'shipping', label: 'Orders & shipping' },
           { key: 'statuses', label: 'Statuses & colours' },
           { key: 'products', label: 'Products & prices' },
           { key: 'labour', label: 'Labour rules' },
@@ -32,7 +48,13 @@ export default function AdminPage() {
         ]}
       />
       {tab === 'settings' && <SettingsTab />}
-      {tab === 'statuses' && <StatusesTab />}
+      {tab === 'letterhead' && <LetterheadPanel />}
+      {tab === 'media' && <MediaPolicyPanel />}
+      {tab === 'rooms' && <RoomCategoriesPanel />}
+      {tab === 'accessories' && <AccessoriesPanel />}
+      {tab === 'notifications' && <NotificationsPanel />}
+      {tab === 'shipping' && <ShippingPanel />}
+      {tab === 'statuses' && <StatusesPanel />}
       {tab === 'products' && <ProductsTab />}
       {tab === 'labour' && <LabourTab />}
       {tab === 'permissions' && <PermissionsTab />}
@@ -60,29 +82,17 @@ function useLoad<T>(path: string) {
 
 // ---- Settings -----------------------------------------------------------------------
 
-const COMPANY_FIELDS: Array<[string, string]> = [
-  ['name', 'Company name'],
-  ['tagline', 'Tagline'],
-  ['address', 'Address'],
-  ['phone', 'Phone'],
-  ['email', 'Email'],
-  ['vatNumber', 'VAT number'],
-  ['companyNumber', 'Company number'],
-  ['bankDetails', 'Bank details (for invoices)']
-];
-
 function SettingsTab() {
   const { reload } = useRabs();
   const { data, error, load } = useLoad<any>('/admin/settings');
   const [f, setF] = useState<any>(null);
   const [saving, setSaving] = useState(false);
   useEffect(() => {
-    if (data) setF({ ...data, vatPercent: num(data.vatRate * 100, 2), companyDetails: { ...(data.companyDetails || {}) } });
+    if (data) setF({ ...data, vatPercent: num(data.vatRate * 100, 2), defaultAreaUnit: data.defaultAreaUnit || 'm2', printDefaults: { hideMeasurements: !!data.printDefaults?.hideMeasurements, hideCustomerDetails: !!data.printDefaults?.hideCustomerDetails } });
   }, [data]);
   if (error) return <div className="rounded-2xl bg-red-50 text-red-700 p-4 text-sm">{error}</div>;
   if (!f) return <Spinner />;
   const set = (k: string, v: any) => setF((p: any) => ({ ...p, [k]: v }));
-  const setCo = (k: string, v: string) => setF((p: any) => ({ ...p, companyDetails: { ...p.companyDetails, [k]: v } }));
   const save = async () => {
     setSaving(true);
     try {
@@ -101,9 +111,8 @@ function SettingsTab() {
         nextJobNumber: Number(f.nextJobNumber),
         nextQuoteNumber: Number(f.nextQuoteNumber),
         nextInvoiceNumber: Number(f.nextInvoiceNumber),
-        documentFooter: f.documentFooter || null,
-        quoteTerms: f.quoteTerms || null,
-        companyDetails: Object.fromEntries(Object.entries(f.companyDetails || {}).filter(([, v]) => v !== '' && v !== null && v !== undefined))
+        defaultAreaUnit: f.defaultAreaUnit,
+        printDefaults: { hideMeasurements: !!f.printDefaults?.hideMeasurements, hideCustomerDetails: !!f.printDefaults?.hideCustomerDetails }
       });
       toast.success('Settings saved');
       await load();
@@ -132,7 +141,7 @@ function SettingsTab() {
             </select>
           </Field>
           {f.depositMode === 'percent' && (
-            <Field label="Deposit (%)">
+            <Field label="Default initial deposit (%)" hint="50% unless changed. Can be overridden on any job or quote.">
               <input className={inputCls} inputMode="decimal" value={f.depositPercent} onChange={(e) => set('depositPercent', e.target.value)} />
             </Field>
           )}
@@ -179,84 +188,33 @@ function SettingsTab() {
         <p className="text-xs text-muted-foreground mt-2">Numbers can only move forwards so documents are never duplicated.</p>
       </Card>
 
-      <Card title="Company details on documents">
-        <div className="grid sm:grid-cols-2 gap-4">
-          {COMPANY_FIELDS.map(([k, label]) => (
-            <Field key={k} label={label} className={k === 'address' || k === 'bankDetails' ? 'sm:col-span-2' : ''}>
-              <input className={inputCls} value={f.companyDetails?.[k] || ''} onChange={(e) => setCo(k, e.target.value)} />
-            </Field>
-          ))}
-        </div>
-      </Card>
-
-      <Card title="Wording">
+      <Card title="Area units & printing">
         <div className="space-y-4">
-          <Field label="Quote terms">
-            <textarea className={textareaCls} value={f.quoteTerms || ''} onChange={(e) => set('quoteTerms', e.target.value)} />
+          <Field label="Show areas in" hint="Both units are always stored; this is what staff and customers see first.">
+            <select className={inputCls} value={f.defaultAreaUnit} onChange={(e) => set('defaultAreaUnit', e.target.value)}>
+              <option value="m2">Square metres (m²)</option>
+              <option value="sqyd">Square yards (sq yd)</option>
+            </select>
           </Field>
-          <Field label="Document footer">
-            <textarea className={textareaCls} value={f.documentFooter || ''} onChange={(e) => set('documentFooter', e.target.value)} />
-          </Field>
+          <div className="space-y-2">
+            <div className="text-sm font-semibold">Quotes &amp; invoices — print defaults</div>
+            <Toggle checked={!!f.printDefaults?.hideMeasurements} onChange={(v) => set('printDefaults', { ...f.printDefaults, hideMeasurements: v })} label="Hide room measurements (areas, lengths) on printed documents" />
+            <Toggle checked={!!f.printDefaults?.hideCustomerDetails} onChange={(v) => set('printDefaults', { ...f.printDefaults, hideCustomerDetails: v })} label="Hide customer contact details (phone, email, address)" />
+            <p className="text-xs text-muted-foreground">Staff can still switch these on or off for an individual document when printing or sending.</p>
+          </div>
         </div>
       </Card>
 
       <Btn size="lg" className="w-full" loading={saving} onClick={save}>
         Save settings
       </Btn>
-    </div>
-  );
-}
 
-// ---- Statuses -----------------------------------------------------------------------
+      <SlotsCard />
+      <RemindersCard mode="lead" />
 
-function StatusesTab() {
-  const { reload } = useRabs();
-  const { data, setData, error, load } = useLoad<any[]>('/admin/statuses');
-  const [saving, setSaving] = useState(false);
-  if (error) return <div className="rounded-2xl bg-red-50 text-red-700 p-4 text-sm">{error}</div>;
-  if (!data) return <Spinner />;
-  const upd = (code: string, k: string, v: any) => setData(data.map((s) => (s.code === code ? { ...s, [k]: v } : s)));
-  const save = async () => {
-    setSaving(true);
-    try {
-      await rabs.put('/admin/statuses', {
-        statuses: data.map((s) => ({ code: s.code, label: s.label, color: s.color, textColor: s.textColor, nextActionLabel: s.nextActionLabel || null, isActive: s.isActive }))
-      });
-      toast.success('Statuses saved');
-      await load();
-      await reload();
-    } catch (e) {
-      toast.error(errMsg(e));
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <div className="space-y-4">
-      <Card pad={false}>
-        <div className="divide-y divide-border/60">
-          {data.map((s) => (
-            <div key={s.code} className="grid grid-cols-1 md:grid-cols-[180px_1fr_1fr_auto] gap-3 items-center px-4 py-3">
-              <div className="flex items-center gap-2">
-                <StatusBadge label={s.label} color={s.color} textColor={s.textColor} />
-              </div>
-              <div className="flex gap-2 items-center">
-                <input type="color" value={s.color} onChange={(e) => upd(s.code, 'color', e.target.value.toUpperCase())} className="h-10 w-12 rounded-lg border border-border cursor-pointer" aria-label={`${s.label} colour`} />
-                <input type="color" value={s.textColor} onChange={(e) => upd(s.code, 'textColor', e.target.value.toUpperCase())} className="h-10 w-12 rounded-lg border border-border cursor-pointer" aria-label={`${s.label} text colour`} />
-                <input className={clsx(inputCls, 'h-10')} value={s.label} onChange={(e) => upd(s.code, 'label', e.target.value)} aria-label="Label" />
-              </div>
-              <input className={clsx(inputCls, 'h-10')} value={s.nextActionLabel || ''} onChange={(e) => upd(s.code, 'nextActionLabel', e.target.value)} placeholder="Next button text" aria-label="Next action label" />
-              <label className="flex items-center gap-2 text-sm">
-                <input type="checkbox" checked={s.isActive} onChange={(e) => upd(s.code, 'isActive', e.target.checked)} className="h-5 w-5" /> Show
-              </label>
-            </div>
-          ))}
-        </div>
-      </Card>
-      <p className="text-xs text-muted-foreground">Statuses are set automatically by the workflow; here you control their names, colours and the big “Next step” button text.</p>
-      <Btn size="lg" className="w-full" loading={saving} onClick={save}>
-        Save statuses
-      </Btn>
+      <Notice>
+        Company name, address, logo, footer and terms are edited under the <strong>Letterhead</strong> tab, with a live preview.
+      </Notice>
     </div>
   );
 }

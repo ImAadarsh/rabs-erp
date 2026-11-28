@@ -1,0 +1,9 @@
+Section,Feature,Detail,Fields and data,Rules,Source
+8 Fitting and Delivery,Book fitting,Press BOOK FITTING. Job details are already on the booking.,"Date, time, assigned fitter, address, notes",Creates a linked Google Calendar event and stores the event ID.,Screenshot flow + addendum section 2
+8 Fitting and Delivery,Book delivery,"Where the job is a delivery rather than a fit, press BOOK DELIVERY.","Delivery date, assigned staff, address","Same booking record shape: type, date, staff, location, notes, status.",Screenshot flow
+8 Fitting and Delivery,Reschedule or cancel,Changing the booking updates the ERP and the same Google Calendar event.,Event ID,No duplicate calendar events.,Addendum section 2
+8 Fitting and Delivery,Customer message,Fitting appointments can send the configured confirmation or reminder.,Customer event,Measurement Completed still does not send a message. Fitting booking can.,Addendum section 1
+8 Fitting and Delivery,Next actions,Ready to Fit shows NEXT: BOOK FITTING. Delivery Required shows NEXT: BOOK DELIVERY.,Buttons,One next action only.,Screenshot next-action table
+8 Fitting and Delivery,Status colours,Fitting Booked is blue. Fitting Today is yellow. Fitting Complete is green. Delivery Booked is blue. Delivery Complete is green.,Status,Central colour list.,Screenshot status bar
+8 Fitting and Delivery,Who is on the job,The job page shows the fitting or delivery date and the assigned staff.,"Date, assigned staff",Also shown on that person's schedule.,Screenshot job page + addendum section 9
+8 Fitting and Delivery,Material readiness on the day,The job page shows whether materials are ready before the fitter goes out.,Material readiness,Do not treat the job as ready while a required item is still To Order or Delayed.,Screenshot job page + addendum section 4

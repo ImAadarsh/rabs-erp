@@ -89,7 +89,8 @@ export class SmtpGmailProvider implements EmailProvider {
         subject: mail.subject,
         html: mail.html,
         text: mail.text,
-        replyTo: mail.replyTo
+        replyTo: mail.replyTo,
+        ...(mail.attachments?.length ? { attachments: mail.attachments } : {})
       });
       return { ok: true, messageId: info.messageId || '' };
     } catch (err: any) {
@@ -146,6 +147,7 @@ export async function sendSmtpMail(opts: {
   subject: string;
   html: string;
   text?: string;
+  attachments?: Array<{ filename: string; content: Buffer | string; contentType?: string }>;
 }): Promise<{ messageId: string }> {
   const provider = new SmtpGmailProvider({ useEnv: true });
   const result = await provider.sendTransactional(opts);

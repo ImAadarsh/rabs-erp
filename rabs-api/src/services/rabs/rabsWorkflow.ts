@@ -1,4 +1,12 @@
 /** Workflow rules for the RABS one-click CRM: statuses, progress steps, next actions, permissions. Pure (no DB). */
+import type {
+  MediaPolicy,
+  AppointmentSlotConfig,
+  ReminderSettings,
+  PrintDefaults,
+  RabsLetterhead,
+  ShippingOption
+} from '@entities/rabs/RabsEntities.js';
 
 export const PROGRESS_STEPS = [
   { key: 'APPOINTMENT', label: 'APPOINTMENT' },
@@ -22,28 +30,28 @@ export type StatusDef = {
   nextActionLabel: string | null;
 };
 
-/** Default statuses & colours — exactly the spec's colour table (+ Delivery Required for delivery-only jobs). */
+/** Default statuses & distinct accessible colours (zero duplicates, WCAG AA+ contrast >= 4.5:1). */
 export const DEFAULT_STATUSES: StatusDef[] = [
-  { code: 'NEW', label: 'New / Enquiry', color: '#6B7280', textColor: '#FFFFFF', stage: 'APPOINTMENT', nextActionLabel: 'BOOK APPOINTMENT' },
+  { code: 'NEW', label: 'New / Enquiry', color: '#4B5563', textColor: '#FFFFFF', stage: 'APPOINTMENT', nextActionLabel: 'BOOK APPOINTMENT' },
   { code: 'APPOINTMENT', label: 'Appointment', color: '#2563EB', textColor: '#FFFFFF', stage: 'APPOINTMENT', nextActionLabel: 'START MEASUREMENT' },
   { code: 'MEASUREMENT', label: 'Measurement', color: '#7C3AED', textColor: '#FFFFFF', stage: 'MEASURE', nextActionLabel: 'CREATE QUOTATION' },
-  { code: 'QUOTE_DRAFT', label: 'Quotation Draft', color: '#D1D5DB', textColor: '#111827', stage: 'QUOTE', nextActionLabel: 'ACCEPT & CREATE JOB' },
+  { code: 'QUOTE_DRAFT', label: 'Quotation Draft', color: '#CBD5E1', textColor: '#111827', stage: 'QUOTE', nextActionLabel: 'ACCEPT & CREATE JOB' },
   { code: 'QUOTE_SENT', label: 'Quotation Sent', color: '#F59E0B', textColor: '#111827', stage: 'QUOTE', nextActionLabel: 'ACCEPT & CREATE JOB' },
-  { code: 'ACCEPTED', label: 'Accepted', color: '#16A34A', textColor: '#FFFFFF', stage: 'ACCEPTED', nextActionLabel: 'CONVERT TO JOB' },
-  { code: 'DEPOSIT_PENDING', label: 'Deposit Pending', color: '#EA580C', textColor: '#FFFFFF', stage: 'DEPOSIT', nextActionLabel: 'RECORD DEPOSIT' },
-  { code: 'CONFIRMED', label: 'Confirmed', color: '#0D9488', textColor: '#FFFFFF', stage: 'MATERIAL', nextActionLabel: 'CHECK MATERIALS' },
-  { code: 'MATERIALS_PENDING', label: 'Materials Pending', color: '#DC2626', textColor: '#FFFFFF', stage: 'MATERIAL', nextActionLabel: 'CHECK MATERIALS' },
-  { code: 'READY_TO_FIT', label: 'Ready to Fit', color: '#0E9F9A', textColor: '#FFFFFF', stage: 'FITTING', nextActionLabel: 'BOOK FITTING' },
-  { code: 'DELIVERY_REQUIRED', label: 'Delivery Required', color: '#0E9F9A', textColor: '#FFFFFF', stage: 'FITTING', nextActionLabel: 'BOOK DELIVERY' },
-  { code: 'FITTING_BOOKED', label: 'Fitting Booked', color: '#2563EB', textColor: '#FFFFFF', stage: 'FITTING', nextActionLabel: 'OPEN FITTING' },
+  { code: 'ACCEPTED', label: 'Accepted', color: '#15803D', textColor: '#FFFFFF', stage: 'ACCEPTED', nextActionLabel: 'CONVERT TO JOB' },
+  { code: 'DEPOSIT_PENDING', label: 'Deposit Pending', color: '#C2410C', textColor: '#FFFFFF', stage: 'DEPOSIT', nextActionLabel: 'RECORD DEPOSIT' },
+  { code: 'CONFIRMED', label: 'Confirmed', color: '#0F766E', textColor: '#FFFFFF', stage: 'MATERIAL', nextActionLabel: 'CHECK MATERIALS' },
+  { code: 'MATERIALS_PENDING', label: 'Materials Pending', color: '#BE123C', textColor: '#FFFFFF', stage: 'MATERIAL', nextActionLabel: 'CHECK MATERIALS' },
+  { code: 'READY_TO_FIT', label: 'Ready to Fit', color: '#0E7490', textColor: '#FFFFFF', stage: 'FITTING', nextActionLabel: 'BOOK FITTING' },
+  { code: 'DELIVERY_REQUIRED', label: 'Delivery Required', color: '#0369A1', textColor: '#FFFFFF', stage: 'FITTING', nextActionLabel: 'BOOK DELIVERY' },
+  { code: 'FITTING_BOOKED', label: 'Fitting Booked', color: '#4338CA', textColor: '#FFFFFF', stage: 'FITTING', nextActionLabel: 'OPEN FITTING' },
   { code: 'FITTING_TODAY', label: 'Fitting Today', color: '#FACC15', textColor: '#111827', stage: 'FITTING', nextActionLabel: 'START FITTING' },
-  { code: 'FITTING_COMPLETE', label: 'Fitting Complete', color: '#16A34A', textColor: '#FFFFFF', stage: 'COMPLETE', nextActionLabel: 'COLLECT BALANCE' },
-  { code: 'DELIVERY_BOOKED', label: 'Delivery Booked', color: '#2563EB', textColor: '#FFFFFF', stage: 'FITTING', nextActionLabel: 'OPEN DELIVERY' },
-  { code: 'DELIVERY_COMPLETE', label: 'Delivery Complete', color: '#16A34A', textColor: '#FFFFFF', stage: 'COMPLETE', nextActionLabel: 'COLLECT BALANCE' },
-  { code: 'BALANCE_PENDING', label: 'Balance Pending', color: '#EA580C', textColor: '#FFFFFF', stage: 'BALANCE', nextActionLabel: 'COLLECT BALANCE' },
-  { code: 'FULLY_PAID', label: 'Fully Paid', color: '#166534', textColor: '#FFFFFF', stage: 'BALANCE', nextActionLabel: 'CLOSE JOB' },
-  { code: 'ISSUE', label: 'Issue / Snag', color: '#DC2626', textColor: '#FFFFFF', stage: 'COMPLETE', nextActionLabel: 'RESOLVE ISSUE' },
-  { code: 'CLOSED', label: 'Closed', color: '#111111', textColor: '#FFFFFF', stage: 'CLOSED', nextActionLabel: null }
+  { code: 'FITTING_COMPLETE', label: 'Fitting Complete', color: '#047857', textColor: '#FFFFFF', stage: 'COMPLETE', nextActionLabel: 'COLLECT BALANCE' },
+  { code: 'DELIVERY_BOOKED', label: 'Delivery Booked', color: '#6D28D9', textColor: '#FFFFFF', stage: 'FITTING', nextActionLabel: 'OPEN DELIVERY' },
+  { code: 'DELIVERY_COMPLETE', label: 'Delivery Complete', color: '#4D7C0F', textColor: '#FFFFFF', stage: 'COMPLETE', nextActionLabel: 'COLLECT BALANCE' },
+  { code: 'BALANCE_PENDING', label: 'Balance Pending', color: '#B45309', textColor: '#FFFFFF', stage: 'BALANCE', nextActionLabel: 'COLLECT BALANCE' },
+  { code: 'FULLY_PAID', label: 'Fully Paid', color: '#14532D', textColor: '#FFFFFF', stage: 'BALANCE', nextActionLabel: 'CLOSE JOB' },
+  { code: 'ISSUE', label: 'Issue / Snag', color: '#B91C1C', textColor: '#FFFFFF', stage: 'COMPLETE', nextActionLabel: 'RESOLVE ISSUE' },
+  { code: 'CLOSED', label: 'Closed', color: '#111827', textColor: '#FFFFFF', stage: 'CLOSED', nextActionLabel: null }
 ];
 
 /** Machine action each status's big "Next" button performs in the UI. */
@@ -221,3 +229,84 @@ export const DEFAULT_CHECKLISTS: Record<'fitting' | 'delivery', string[]> = {
     'Photos taken'
   ]
 };
+
+export const DEFAULT_MEDIA_POLICY: MediaPolicy = {
+  measurement: { enabled: true, required: false, minCount: 0, photoKinds: ['room_photo'], jobTypes: ['fitting', 'delivery', 'both'] },
+  fitting_before: { enabled: true, required: false, minCount: 0, photoKinds: ['before'], jobTypes: ['fitting', 'both'] },
+  fitting_after: { enabled: true, required: true, minCount: 1, photoKinds: ['after'], jobTypes: ['fitting', 'both'] },
+  delivery_before: { enabled: true, required: false, minCount: 0, photoKinds: ['before'], jobTypes: ['delivery', 'both'] },
+  delivery_after: { enabled: true, required: true, minCount: 1, photoKinds: ['after'], jobTypes: ['delivery', 'both'] },
+  completion: { enabled: true, required: false, minCount: 0, photoKinds: ['before', 'after'], jobTypes: ['fitting', 'delivery', 'both'] },
+  job_close: { enabled: true, required: false, minCount: 0, photoKinds: ['after', 'room_photo'], jobTypes: ['fitting', 'delivery', 'both'] }
+};
+
+export const DEFAULT_SLOT_CONFIG: AppointmentSlotConfig = {
+  appointmentSlots: [
+    { key: 'morning', label: 'Morning (09:00–12:00)', startTime: '09:00', endTime: '12:00' },
+    { key: 'afternoon', label: 'Afternoon (12:00–17:00)', startTime: '12:00', endTime: '17:00' },
+    { key: 'evening', label: 'Evening (17:00–19:30)', startTime: '17:00', endTime: '19:30' }
+  ],
+  fittingSlots: [
+    { key: 'AM', label: 'Morning (08:30–12:30)', startTime: '08:30', endTime: '12:30' },
+    { key: 'PM', label: 'Afternoon (12:30–17:00)', startTime: '12:30', endTime: '17:00' },
+    { key: 'ALL_DAY', label: 'All Day (08:30–17:00)', startTime: '08:30', endTime: '17:00' }
+  ],
+  allowCustomerSlotChoice: true
+};
+
+export const SLOT_TIME_DEFAULTS: Record<string, { startTime: string; endTime: string; durationHours: number }> = {
+  AM: { startTime: '08:30', endTime: '12:30', durationHours: 4 },
+  PM: { startTime: '12:30', endTime: '17:00', durationHours: 4.5 },
+  ALL_DAY: { startTime: '08:30', endTime: '17:00', durationHours: 8 },
+  morning: { startTime: '09:00', endTime: '12:00', durationHours: 3 },
+  afternoon: { startTime: '12:00', endTime: '17:00', durationHours: 5 },
+  evening: { startTime: '17:00', endTime: '19:30', durationHours: 2.5 }
+};
+
+export const DEFAULT_REMINDER_SETTINGS: ReminderSettings = {
+  enabled: true,
+  leadHours: [24, 2],
+  notifyAdmin: true,
+  notifyAssignee: true,
+  notifyCustomer: true,
+  adminEmails: [],
+  channels: {
+    email: true,
+    whatsapp: true,
+    sms: true
+  },
+  types: {
+    appointment: true,
+    fitting: true,
+    delivery: true,
+    paymentDue: true
+  }
+};
+
+export const DEFAULT_PRINT_DEFAULTS: PrintDefaults = {
+  hideMeasurements: false,
+  hideCustomerDetails: false
+};
+
+export const DEFAULT_LETTERHEAD: RabsLetterhead = {
+  logoUrl: null,
+  businessName: 'RABS Carpets & Furniture',
+  address: '194 Waterloo Road, Stoke-on-Trent, ST6 3HF',
+  addressLines: ['194 Waterloo Road', 'Stoke-on-Trent', 'ST6 3HF'],
+  phone: '07774 596 596',
+  email: 'info@rabsinteriors.app',
+  website: 'https://rabsinteriors.app',
+  vatNo: '',
+  companyNo: '',
+  footer: 'RABS Carpets & Furniture · 194 Waterloo Road, Stoke-on-Trent ST6 3HF · 07774 596 596',
+  terms: 'Quotation valid for 30 days. A deposit is required to confirm your order; the balance is due on completion.',
+  primaryColor: '#1E293B',
+  accentColor: '#0F766E',
+  textColor: '#111827'
+};
+
+export const DEFAULT_SHIPPING_OPTIONS: ShippingOption[] = [
+  { code: 'standard', label: 'Standard Delivery', cost: 35, description: 'Local kerbside/room delivery' },
+  { code: 'express', label: 'Express / Next-Day Delivery', cost: 60, description: 'Priority scheduled delivery' },
+  { code: 'collection', label: 'Customer Collection', cost: 0, description: 'Collect from showroom / warehouse' }
+];

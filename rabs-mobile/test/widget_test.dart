@@ -7,6 +7,9 @@ import 'package:rabs_mobile/shared/widgets.dart';
 
 void main() {
   testWidgets('Login page shows staff and customer modes', (tester) async {
+    tester.view.physicalSize = const Size(900, 1800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       const ProviderScope(
         child: MaterialApp(home: LoginPage()),

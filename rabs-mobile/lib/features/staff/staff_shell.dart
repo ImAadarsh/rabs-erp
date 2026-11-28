@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/auth_state.dart';
 import '../../core/theme.dart';
+import '../../shared/widgets.dart';
 
 class StaffShell extends ConsumerWidget {
   const StaffShell({super.key, required this.child});
@@ -22,67 +23,78 @@ class StaffShell extends ConsumerWidget {
     final loc = GoRouterState.of(context).uri.toString();
     final user = ref.watch(authProvider).user;
     final idx = _index(loc);
+    void go(int i) {
+      switch (i) {
+        case 0:
+          context.go('/staff');
+        case 1:
+          context.go('/staff/jobs');
+        case 2:
+          context.go('/staff/diary');
+        case 3:
+          context.go('/staff/work');
+        case 4:
+          context.go('/staff/reports');
+      }
+    }
+
+    // Detail pages (job, measure, quote…) hide the shell chrome only on phones; on tablet/desktop
+    // the navigation rail stays visible so the app feels like a proper desktop tool.
+    final wide = MediaQuery.sizeOf(context).width >= 720;
+    final fab = user?.can('customers') == true && idx <= 1
+        ? FloatingActionButton.extended(
+            onPressed: () => context.push('/staff/new'),
+            backgroundColor: RabsTheme.brand,
+            foregroundColor: Colors.white,
+            icon: const Icon(Icons.add),
+            label: const Text('New enquiry'),
+            tooltip: 'Start a new customer enquiry and optional appointment',
+          )
+        : null;
+
+    const items = <({IconData icon, IconData sel, String label, String tip})>[
+      (icon: Icons.dashboard_outlined, sel: Icons.dashboard, label: 'Home', tip: 'Today’s overview and jobs that need action'),
+      (icon: Icons.work_outline, sel: Icons.work, label: 'Jobs', tip: 'Search and open every job in the pipeline'),
+      (icon: Icons.calendar_today_outlined, sel: Icons.calendar_today, label: 'Diary', tip: 'Appointments and visits by day'),
+      (icon: Icons.handyman_outlined, sel: Icons.handyman, label: 'Field', tip: 'Fitting and delivery work assigned to you'),
+      (icon: Icons.bar_chart_outlined, sel: Icons.bar_chart, label: 'Reports', tip: 'Sales, outstanding balances and schedule'),
+    ];
+
+    if (wide) {
+      return Scaffold(
+        body: Row(
+          children: [
+            SafeArea(
+              child: NavigationRail(
+                selectedIndex: idx,
+                onDestinationSelected: go,
+                labelType: NavigationRailLabelType.all,
+                leading: const Padding(padding: EdgeInsets.only(top: 12, bottom: 12), child: BrandLogo(height: 44)),
+                destinations: [
+                  for (final it in items)
+                    NavigationRailDestination(icon: Icon(it.icon), selectedIcon: Icon(it.sel), label: Text(it.label)),
+                ],
+              ),
+            ),
+            VerticalDivider(width: 1, thickness: 1, color: RabsTheme.brand.withValues(alpha: 0.08)),
+            Expanded(child: child),
+          ],
+        ),
+        floatingActionButton: fab,
+      );
+    }
+
     return Scaffold(
       body: child,
       bottomNavigationBar: NavigationBar(
         selectedIndex: idx,
-        onDestinationSelected: (i) {
-          switch (i) {
-            case 0:
-              context.go('/staff');
-            case 1:
-              context.go('/staff/jobs');
-            case 2:
-              context.go('/staff/diary');
-            case 3:
-              context.go('/staff/work');
-            case 4:
-              context.go('/staff/reports');
-          }
-        },
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard),
-            label: 'Home',
-            tooltip: 'Today’s overview and jobs that need action',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.work_outline),
-            selectedIcon: Icon(Icons.work),
-            label: 'Jobs',
-            tooltip: 'Search and open every job in the pipeline',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.calendar_today_outlined),
-            selectedIcon: Icon(Icons.calendar_today),
-            label: 'Diary',
-            tooltip: 'Appointments and visits by day',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.handyman_outlined),
-            selectedIcon: Icon(Icons.handyman),
-            label: 'Field',
-            tooltip: 'Fitting and delivery work assigned to you',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.bar_chart_outlined),
-            selectedIcon: Icon(Icons.bar_chart),
-            label: 'Reports',
-            tooltip: 'Sales, outstanding balances and schedule',
-          ),
+        onDestinationSelected: go,
+        destinations: [
+          for (final it in items)
+            NavigationDestination(icon: Icon(it.icon), selectedIcon: Icon(it.sel), label: it.label, tooltip: it.tip),
         ],
       ),
-      floatingActionButton: user?.can('customers') == true && idx <= 1
-          ? FloatingActionButton.extended(
-              onPressed: () => context.push('/staff/new'),
-              backgroundColor: RabsTheme.brand,
-              foregroundColor: Colors.white,
-              icon: const Icon(Icons.add),
-              label: const Text('New enquiry'),
-              tooltip: 'Start a new customer enquiry and optional appointment',
-            )
-          : null,
+      floatingActionButton: fab,
     );
   }
 }

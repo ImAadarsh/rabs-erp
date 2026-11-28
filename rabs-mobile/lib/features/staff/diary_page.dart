@@ -5,6 +5,8 @@ import 'package:intl/intl.dart';
 
 import '../../core/api_client.dart';
 import '../../core/theme.dart';
+import '../../shared/responsive.dart';
+import '../../shared/visit_lifecycle.dart';
 import '../../shared/widgets.dart';
 
 class DiaryPage extends ConsumerStatefulWidget {
@@ -59,14 +61,23 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
     return map;
   }
 
+  Widget _visitChip(Map a) {
+    if (a['status'] == 'cancelled') return const StatusChip(label: 'Cancelled', colorHex: '#6B7280', textHex: '#FFFFFF', dense: true);
+    final p = visitProgress(a, null);
+    const labels = ['Booked', 'Dispatched', 'On site', 'Measured', 'In progress', 'Complete'];
+    const colors = ['#4F46E5', '#0EA5E9', '#7C3AED', '#EA580C', '#F59E0B', '#16A34A'];
+    final dark = p == 4;
+    return StatusChip(label: labels[p.clamp(0, 5)], colorHex: colors[p.clamp(0, 5)], textHex: dark ? '#111827' : '#FFFFFF', dense: true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final grouped = _byDay();
     return SafeArea(
       child: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+        child: PageBody(
+          maxWidth: 900,
           children: [
             const BrandHeader(subtitle: 'Survey visits for the next three weeks'),
             const SizedBox(height: 12),
@@ -96,11 +107,13 @@ class _DiaryPageState extends ConsumerState<DiaryPage> {
                     title: Text(nz((a as Map)['customerName'], 'Customer'), style: const TextStyle(fontWeight: FontWeight.w800)),
                     subtitle: Text(joinClean([
                       fmtDateTime(a['scheduledAt']),
+                      humanStatus(a['preferredSlot'] ?? a['slot']),
                       humanStatus(a['purpose']),
                       a['staffName'] ?? 'Unassigned',
                       a['jobNumber'],
                     ])),
-                    trailing: const Icon(Icons.chevron_right, color: RabsTheme.brand),
+                    minVerticalPadding: 12,
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [_visitChip(a), const Icon(Icons.chevron_right, color: RabsTheme.brand)]),
                     onTap: a['jobId'] != null ? () => context.push('/staff/jobs/${a['jobId']}') : null,
                   ),
                 ),

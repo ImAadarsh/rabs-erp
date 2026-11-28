@@ -1,10 +1,32 @@
 /** Pure calculation helpers for the RABS workflow. No DB access — unit-tested by scripts/testRabsCalc.ts. */
 
-export const M2_TO_SQYD = 1.19599005;
+export const M2_TO_SQYD = 1.19599;
 export const INCH_M = 0.0254;
 
 export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 export const round3 = (n: number) => Math.round((n + Number.EPSILON) * 1000) / 1000;
+
+export function m2ToSqyd(areaM2: number): number {
+  if (!Number.isFinite(areaM2)) return 0;
+  return round2(areaM2 * M2_TO_SQYD);
+}
+
+export function sqydToM2(areaSqyd: number): number {
+  if (!Number.isFinite(areaSqyd)) return 0;
+  return round2(areaSqyd / M2_TO_SQYD);
+}
+
+export function areaFromInput(area: number, unit: 'm2' | 'sqyd'): { areaM2: number; areaSqyd: number; areaUnit: 'm2' | 'sqyd'; originalArea: number } {
+  if (!Number.isFinite(area) || area <= 0) throw new Error('Area must be greater than 0');
+  if (unit === 'sqyd') {
+    const areaSqyd = round2(area);
+    const areaM2 = sqydToM2(areaSqyd);
+    return { areaM2, areaSqyd, areaUnit: 'sqyd', originalArea: areaSqyd };
+  }
+  const areaM2 = round2(area);
+  const areaSqyd = m2ToSqyd(areaM2);
+  return { areaM2, areaSqyd, areaUnit: 'm2', originalArea: areaM2 };
+}
 
 export function ftInToMetres(ft: number, inches: number): number {
   if (!Number.isFinite(ft) || !Number.isFinite(inches) || ft < 0 || inches < 0) throw new Error('Feet and inches must be positive numbers');

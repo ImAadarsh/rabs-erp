@@ -94,8 +94,14 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                 padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
                 children: [
                   const SizedBox(height: 12),
-                  Center(child: Image.asset(RabsBrand.logo, height: 72, fit: BoxFit.contain, errorBuilder: (_, __, ___) => const BrandLogo(height: 56))),
-                  const SizedBox(height: 10),
+                  const Center(child: BrandLogo(height: 96)),
+                  const SizedBox(height: 12),
+                  Text(
+                    RabsBrand.shortName,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 28, color: RabsTheme.brandDark, letterSpacing: 1.2),
+                  ),
+                  const SizedBox(height: 4),
                   Text(
                     RabsBrand.tagline,
                     textAlign: TextAlign.center,

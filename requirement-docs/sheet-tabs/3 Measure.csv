@@ -1,0 +1,12 @@
+Section,Feature,Detail,Fields and data,Rules,Source
+3 Measure,Open measurement in one click,"Press CONVERT TO MEASUREMENT. Customer, address and job are already filled.","Customer name, phone, address shown at the top",Do not ask for the customer again.,Screenshot flow and measurement page
+3 Measure,Measurement Completed is internal,This status is for the office only. Measurement is a free service.,Status = Measurement Completed,Selecting this status must not send the customer a message.,Addendum section 1
+3 Measure,Add a room,"A simple ADD ROOM button. Save the room, then add the next room immediately.","Room name such as Lounge, Bedroom 1, Hall, Stairs",Rooms are not one fixed property layout.,Screenshot measurement page
+3 Measure,Default room and area list,Staff pick an area or type a custom name.,"Living Room, Dining Room, Storage, Loft, Main Hall, Bedroom, Kitchen, Balcony, plus custom name",Each room or area is its own tab on the job.,Addendum section 5
+3 Measure,Enter size,Length and width in metres or in feet and inches.,"Length, width, unit",System calculates square metres and square yards. Staff do not calculate the area.,Screenshot measurement page
+3 Measure,Choose the floor product,"Pick carpet, vinyl, laminate, LVT or another product from the product list.",Product from catalogue,Catalogue controls units and the calculation method.,Screenshot measurement page + admin
+3 Measure,Choose accessories,"Accessories are tick boxes, not free typing.",Accessory tick boxes,Chosen accessories stay attached to the correct room.,Screenshot measurement page
+3 Measure,Room photos,Take or upload at least 3 to 5 photos from the phone.,Room photos,Photos are stored on the room and later on the job.,Screenshot measurement page
+3 Measure,Room notes and people,"Notes, status, and who is responsible.","Notes, room status, assigned staff or fitter",Each room keeps its own measurements and notes.,Screenshot + addendum section 5
+3 Measure,Next action,The bottom of the measurement page is CREATE QUOTATION. The stage button is NEXT: CREATE QUOTATION.,Button,Quotation must open with these rooms already in it.,Screenshot
+3 Measure,Status colour,Measurement status is purple.,Status = Measurement,Central colour list.,Screenshot status bar

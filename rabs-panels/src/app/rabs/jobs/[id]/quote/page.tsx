@@ -6,10 +6,10 @@ import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { ArrowLeft, Printer, Plus, Trash2, RefreshCw, Send, Save, CheckCircle2, Copy, XCircle } from 'lucide-react';
-import { useRabs } from '@/components/rabs/shell';
+import { useAreaUnit, useRabs } from '@/components/rabs/shell';
 import { Btn, Card, Field, Modal, Row, Spinner, StatusBadge, inputCls, textareaCls } from '@/components/rabs/ui';
 import { AcceptModal, ConvertModal } from '@/components/rabs/job-modals';
-import { rabs, errMsg, gbp, num, fmtDate, UNIT_LABEL } from '@/lib/rabs-api';
+import { rabs, errMsg, gbp, num, fmtDate, areaBoth, UNIT_LABEL, type AreaUnit } from '@/lib/rabs-api';
 
 const LINE_LABEL: Record<string, string> = { product: 'Product', accessory: 'Accessory', labour: 'Fitting', custom: 'Extra', delivery: 'Delivery' };
 
@@ -17,6 +17,7 @@ export default function QuotePage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { can } = useRabs();
+  const defaultUnit = useAreaUnit();
   const [agg, setAgg] = useState<any>(null);
   const [q, setQ] = useState<{ quote: any; lines: any[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +87,7 @@ export default function QuotePage() {
   const editable = draft && can('quotes');
   const canPrice = can('view_prices');
   const canCost = can('view_costs');
-  const groups = groupLines(q.lines, agg.measurement?.rooms || []);
+  const groups = groupLines(q.lines, agg.measurement?.rooms || [], agg.job?.areaUnit || defaultUnit);
 
   const patchQuote = (body: any) => run('patch', () => rabs.patch(`/quotes/${quote.id}`, body), undefined, (r) => setQ(r));
   const patchLine = (lineId: string, body: any) => run(`line${lineId}`, () => rabs.patch(`/quotes/${quote.id}/lines/${lineId}`, body), undefined, (r) => setQ(r));
@@ -299,19 +300,19 @@ function Back({ id, title, sub }: { id: string; title: string; sub: string }) {
 
 const QUOTE_WORD: Record<string, string> = { draft: 'draft', sent: 'sent', accepted: 'accepted', superseded: 'replaced by newer version', declined: 'declined' };
 
-function roomDims(r: any) {
+function roomDims(r: any, unit: AreaUnit = 'm2') {
   if (!r || !(r.areaM2 > 0)) return null;
-  return `${num(r.lengthM)} × ${num(r.widthM)} m · ${num(r.areaM2)} m² · ${num(r.areaSqyd)} sq yd${r.stairs ? ` · ${r.stairs} stairs` : ''}`;
+  return `${num(r.lengthM)} × ${num(r.widthM)} m · ${areaBoth(r.areaM2, r.areaSqyd, unit)}${r.stairs ? ` · ${r.stairs} stairs` : ''}`;
 }
 
-function groupLines(lines: any[], rooms: any[]): Array<[string, any[], string | null]> {
+function groupLines(lines: any[], rooms: any[], unit: AreaUnit = 'm2'): Array<[string, any[], string | null]> {
   const map = new Map<string, any[]>();
   const dims = new Map<string, string | null>();
   for (const l of lines) {
     const k = l.roomName || (l.lineType === 'delivery' ? 'Delivery' : 'Extras');
     if (!map.has(k)) {
       map.set(k, []);
-      dims.set(k, roomDims(rooms.find((r) => r.id === l.roomId)));
+      dims.set(k, roomDims(rooms.find((r) => r.id === l.roomId), unit));
     }
     map.get(k)!.push(l);
   }

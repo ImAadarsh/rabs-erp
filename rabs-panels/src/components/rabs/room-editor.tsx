@@ -5,9 +5,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Camera, ImagePlus, Minus, Plus, X } from 'lucide-react';
 import clsx from 'clsx';
-import { useRabs } from './shell';
+import { useAreaUnit, useRabs } from './shell';
 import { Btn, Field, inputCls, textareaCls } from './ui';
-import { rabs, errMsg, gbp, num, UNIT_LABEL } from '@/lib/rabs-api';
+import { rabs, errMsg, gbp, num, areaText, areaUnitLabel, UNIT_LABEL } from '@/lib/rabs-api';
 
 type Acc = { productId: string; name: string; unit: string; sellPrice?: number; suggestedQty: number; checked: boolean; qty: string };
 
@@ -77,6 +77,7 @@ export function RoomEditor({
   onCancel: () => void;
 }) {
   const { meta, can } = useRabs();
+  const areaUnit = useAreaUnit();
   const products = useMemo(() => (meta?.products || []).filter((p: any) => p.kind !== 'accessory'), [meta]);
   const categoryOf = (pid: string) => products.find((p: any) => p.id === pid)?.category ?? '';
   const key = roomDraftKey(draftKey, room?.id);
@@ -268,8 +269,8 @@ export function RoomEditor({
         )}
         {preview && (preview.areaM2 > 0 || perItem) && (
           <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-            <Stat label="Area" value={`${num(preview.areaM2)} m²`} />
-            <Stat label="Sq yards" value={`${num(preview.areaSqyd)}`} />
+            <Stat label="Area" value={areaText(preview.areaM2, preview.areaSqyd, areaUnit)} />
+            <Stat label={areaUnitLabel(areaUnit === 'sqyd' ? 'm2' : 'sqyd')} value={areaText(preview.areaM2, preview.areaSqyd, areaUnit === 'sqyd' ? 'm2' : 'sqyd').split(' ')[0]} />
             <Stat label="Perimeter" value={`${num(preview.perimeterM)} m`} />
           </div>
         )}

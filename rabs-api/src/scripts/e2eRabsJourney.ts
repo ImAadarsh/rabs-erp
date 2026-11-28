@@ -101,6 +101,8 @@ async function newEnquiry(office: Client, name: string, extra: Record<string, un
   return agg;
 }
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
 async function main(admin: Client) {
   const office = client(await login(OFFICE, PASSWORD));
   const fitter = client(await login(FITTER, PASSWORD));
@@ -116,7 +118,14 @@ async function main(admin: Client) {
   assert.ok(twist && sofa && surveyor && fitterUser, 'seed data present');
   assert.equal(meta.me.permissions.includes('view_costs'), false, 'office must not see costs');
   assert.equal(meta.progressSteps.map((s: any) => s.label).join(' → '), 'APPOINTMENT → MEASURE → QUOTE → ACCEPTED → DEPOSIT → MATERIAL → FITTING/DELIVERY → COMPLETE → BALANCE → CLOSED');
-  ok('Meta: catalogue, staff, statuses; progress labels exact; office cannot see cost/margin');
+  // Status colours uniqueness check
+  const statusColors = meta.statuses.map((s: any) => String(s.color).toUpperCase());
+  assert.equal(new Set(statusColors).size, meta.statuses.length, 'every status has a distinct colour');
+  assert.ok(meta.statuses.every((s: any) => s.color && s.textColor), 'every status returns color & textColor');
+  assert.ok(Array.isArray(meta.roomCategories) && meta.roomCategories.length >= 5, 'room categories in meta');
+  assert.ok(Array.isArray(meta.accessories), 'accessories in meta');
+  assert.equal(Number(meta.settings.depositPercent), 50, 'default initial deposit is 50%');
+  ok('Meta: distinct status colours, 50% default deposit, room categories, dynamic accessories; progress labels exact');
 
   // ---- Validation --------------------------------------------------------------------------
   const v1 = await office.raw('POST', '/enquiries', { customer: { name: 'No Contact' } }, [400]);
@@ -137,19 +146,27 @@ async function main(admin: Client) {
   assert.ok(vPay.status === 400 || vPay.status === 404);
   ok("Validation: contact & postcode required; 'abc' → must be a number; negative, huge and 10'12\" rejected; 12'11\" = 3.937 m");
 
-  // ---- Mr Smith: enquiry → appointment ---------------------------------------------------------
+  // ---- Mr Smith: enquiry → appointment + preferred slot & visit lifecycle ----------------------
   const phone = uniquePhone();
   const tomorrow = addDays(londonToday(), 1);
   let job = await office.post('/enquiries', {
     customer: { name: 'Mr John Smith', phone, email: `john.smith.${Date.now()}@example.co.uk`, addressLine1: '10 Waterloo Road', city: 'Burslem', postcode: 'ST6 3HF', source: 'Walk-in' },
-    appointment: { scheduledAt: `${tomorrow}T10:00:00`, purpose: 'measure', staffUserId: surveyor.id, notes: 'Measure lounge and bedroom' }
+    preferredDay: tomorrow,
+    preferredSlot: 'AM',
+    customerAvailability: '09:00-13:00',
+    appointment: { scheduledAt: `${tomorrow}T10:00:00`, preferredDay: tomorrow, preferredSlot: 'AM', purpose: 'measure', staffUserId: surveyor.id, notes: 'Measure lounge and bedroom' }
   });
   const jobId = job.job.id;
   created.push({ id: jobId, number: job.job.jobNumber });
   assert.equal(job.status.code, 'APPOINTMENT');
   assert.equal(job.nextAction.code, 'start_measurement');
   assert.equal(job.nextAction.label, 'START MEASUREMENT');
-  ok(`Created Mr Smith → job ${job.job.jobNumber}, appointment booked (status Appointment, NEXT: START MEASUREMENT)`);
+  const apptId = job.appointments[0].id;
+  await office.post(`/appointments/${apptId}/visit-stage`, { stage: 'dispatched', notes: 'Surveyor on the way' });
+  await office.post(`/appointments/${apptId}/visit-stage`, { stage: 'arrived', notes: 'Arrived on site' });
+  job = await office.get(`/jobs/${jobId}`);
+  assert.ok(job.job.dispatchedAt && job.job.arrivedAt, 'visit lifecycle timestamps recorded');
+  ok(`Created Mr Smith → job ${job.job.jobNumber}, appointment slot & visit lifecycle (dispatched → arrived) recorded`);
 
   const dup = await office.raw('POST', '/enquiries', { customer: { name: 'John Smith', phone } }, [409]);
   assert.match(dup.data.error.message, /already has this phone/);
@@ -174,6 +191,21 @@ async function main(admin: Client) {
   jpg.append('files', new Blob([TINY_JPEG], { type: 'image/jpeg' }), 'phone.jpg');
   const jp = await office.post(`/rooms/${lounge.id}/photos`, jpg);
   assert.equal(jp[0].mimeType, 'image/jpeg');
+  // Alternate multipart field name ('photo') + extensionless octet-stream magic bytes upload + HEIC phone photo
+  const altUpload = new FormData();
+  altUpload.append('photo', new Blob([TINY_JPEG], { type: 'application/octet-stream' }), 'blob');
+  altUpload.append('jobId', String(jobId));
+  altUpload.append('kind', 'document');
+  const altUpRes = await office.post('/upload', altUpload);
+  assert.equal(altUpRes.files.length, 1);
+  assert.equal(altUpRes.files[0].mimeType, 'image/jpeg', 'magic-byte MIME sniffed for octet-stream blob');
+  const altImg = await fetch(String(altUpRes.files[0].url).replace(/^https?:\/\/[^/]+/, API));
+  assert.equal(altImg.status, 200, 'uploaded file reachable via /uploads');
+  const heicStub = Buffer.concat([Buffer.from('\x00\x00\x00\x18ftypheic\x00\x00\x00\x00mif1heic'), Buffer.alloc(16)]);
+  const heicFd = new FormData();
+  heicFd.append('file', new Blob([heicStub], { type: 'application/octet-stream' }), 'IMG_0001.HEIC');
+  const heicRes = await office.post(`/rooms/${lounge.id}/photos`, heicFd);
+  assert.equal(heicRes[0].mimeType, 'image/heic', 'HEIC phone photo accepted');
   const notImg = new FormData();
   notImg.append('files', new Blob([Buffer.from('%PDF-1.4 test')], { type: 'application/pdf' }), 'x.pdf');
   await office.raw('POST', `/rooms/${lounge.id}/photos`, notImg, [400]);
@@ -186,7 +218,7 @@ async function main(admin: Client) {
   assert.equal(job.status.code, 'MEASUREMENT');
   assert.equal(job.nextAction.label, 'CREATE QUOTATION');
   assert.equal(job.measurement.rooms.length, 2);
-  assert.equal(job.measurement.rooms[0].photos.length, 4);
+  assert.equal(job.measurement.rooms[0].photos.length, 5);
   assert.equal(job.measurement.rooms[0].accessories.length, 3, 'underlay + gripper + door bar auto-ticked');
   const photoUrl = job.measurement.rooms[0].photos[0].url as string;
   const img = await fetch(photoUrl.replace(/^https?:\/\/[^/]+/, API));
@@ -194,6 +226,7 @@ async function main(admin: Client) {
   ok('Lounge 5×4 (3 PNG + 1 JPEG) + Bedroom 4×3 saved; PDF refused as room photo; accessories auto-ticked; photos served; XSS text kept inert');
 
   // ---- Quotation --------------------------------------------------------------------------------
+  const expectedDeposit = round2((1238.06 * Number(meta.settings.depositPercent || 50)) / 100);
   const q = await office.post(`/jobs/${jobId}/quotes`, {});
   let full = await office.get(`/quotes/${q.id}`);
   const rooms = new Set(full.lines.map((l: any) => l.roomName));
@@ -203,9 +236,11 @@ async function main(admin: Client) {
   assert.equal(full.quote.subtotal, 1031.72);
   assert.equal(full.quote.vatAmount, 206.34);
   assert.equal(full.quote.total, 1238.06);
-  assert.equal(full.quote.depositRequired, 309.52);
+  assert.equal(full.quote.depositRequired, expectedDeposit);
+  assert.equal(full.quote.totalAreaM2, 32);
+  assert.equal(full.quote.totalAreaSqyd, round2(32 * 1.19599));
   assert.equal(full.quote.costTotal, undefined, 'cost hidden from office');
-  ok(`Create Quotation: ${full.lines.length} lines per room; £1,031.72 + VAT £206.34 = £1,238.06; deposit 25% £309.52`);
+  ok(`Create Quotation: ${full.lines.length} lines; £1,031.72 + VAT £206.34 = £1,238.06; deposit ${meta.settings.depositPercent}% £${expectedDeposit.toFixed(2)}; 32 m² / ${full.quote.totalAreaSqyd} sq yd`);
 
   // Room changes keep the draft in step; extra lines survive
   full = await office.post(`/quotes/${q.id}/lines`, { description: 'Move & refit wardrobe', qty: 1, unitPrice: 50 });
@@ -228,16 +263,24 @@ async function main(admin: Client) {
 
   const again = await office.post(`/jobs/${jobId}/quotes`, {});
   assert.equal(again.id, q.id, 'clicking Create Quotation twice rebuilds the same draft');
-  await office.post(`/quotes/${q.id}/send`);
+  await office.post(`/quotes/${q.id}/send`, { sendEmail: false, sendWhatsapp: true });
   job = await office.get(`/jobs/${jobId}`);
   assert.equal(job.status.code, 'QUOTE_SENT');
   assert.equal(job.nextAction.label, 'ACCEPT & CREATE JOB');
-  ok('No duplicate drafts; quote sent (Quotation Sent, NEXT: ACCEPT & CREATE JOB)');
+  // Verify Quote PDF generation (normal + print options)
+  const pdfRes = await fetch(`${API}/api/rabs/quotes/${q.id}/pdf`, { headers: { Authorization: `Bearer ${await login(OFFICE, PASSWORD)}` } });
+  assert.equal(pdfRes.status, 200);
+  assert.match(pdfRes.headers.get('content-type') || '', /application\/pdf/);
+  const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
+  assert.equal(pdfBuf.slice(0, 5).toString(), '%PDF-');
+  const pdfHidden = await fetch(`${API}/api/rabs/quotes/${q.id}/pdf?hideMeasurements=true&hideCustomerDetails=true`, { headers: { Authorization: `Bearer ${await login(OFFICE, PASSWORD)}` } });
+  assert.equal(pdfHidden.status, 200);
+  ok('No duplicate drafts; quote sent & PDF generated (with print options support)');
 
   job = await office.post(`/quotes/${q.id}/accept`, { convert: true, acceptedByName: 'John Smith' });
   assert.equal(job.status.code, 'DEPOSIT_PENDING');
   assert.equal(job.money.total, 1238.06);
-  assert.equal(job.money.depositRequired, 309.52);
+  assert.equal(job.money.depositRequired, expectedDeposit);
   assert.ok(job.job.convertedAt);
   assert.equal(job.job.jobNumber, created.find((c) => c.id === jobId)!.number, 'job number kept from enquiry');
   ok('YES — Convert this quotation into a job → Deposit Pending; same job number; rooms, prices, deposit carried');
@@ -272,35 +315,53 @@ async function main(admin: Client) {
   assert.ok(zero.data.error.message);
   ok('Accepted quote locks rooms; overpayment and £0 payment rejected');
 
+  const remDeposit = round2(expectedDeposit - 100);
   job = await office.post(`/jobs/${jobId}/payments`, { amount: 100, method: 'cash' });
   assert.equal(job.status.code, 'DEPOSIT_PENDING');
-  job = await office.post(`/jobs/${jobId}/payments`, { amount: 209.52, method: 'card', reference: 'DEP-SMITH' });
+  job = await office.post(`/jobs/${jobId}/payments`, { amount: remDeposit, method: 'card', reference: 'DEP-SMITH' });
   assert.equal(job.status.code, 'CONFIRMED');
   assert.equal(job.nextAction.label, 'CHECK MATERIALS');
-  ok('Part deposit £100 keeps Deposit Pending; rest £209.52 → Confirmed (NEXT: CHECK MATERIALS)');
+  ok(`Part deposit £100 keeps Deposit Pending; rest £${remDeposit.toFixed(2)} → Confirmed (NEXT: CHECK MATERIALS)`);
 
   job = await office.post(`/jobs/${jobId}/materials/check`);
+  if (job.status.code === 'MATERIALS_PENDING') {
+    for (const mi of job.materials.filter((x: any) => x.status === 'to_order')) {
+      await office.post(`/materials/${mi.id}/status`, { status: 'ordered' });
+      await office.post(`/materials/${mi.id}/status`, { status: 'received' });
+    }
+    job = await office.get(`/jobs/${jobId}`);
+  }
   assert.equal(job.status.code, 'READY_TO_FIT');
   assert.equal(job.nextAction.label, 'BOOK FITTING');
-  assert.ok(job.materials.length >= 4 && job.materials.every((x: any) => x.status === 'reserved'));
-  ok(`Materials checked: ${job.materials.length} items reserved → Ready to Fit (NEXT: BOOK FITTING)`);
+  assert.ok(job.materials.length >= 4 && job.materials.every((x: any) => x.status === 'reserved' || x.status === 'received'));
+  ok(`Materials checked: ${job.materials.length} items ready → Ready to Fit (NEXT: BOOK FITTING)`);
 
   const today = londonToday();
-  job = await office.post(`/jobs/${jobId}/bookings`, { type: 'fitting', scheduledDate: addDays(today, 3), slot: 'AM', staffUserId: fitterUser.id, instructions: 'Door code 1234' });
+  job = await office.post(`/jobs/${jobId}/bookings`, { type: 'fitting', scheduledDate: addDays(today, 3), slot: 'AM', startTime: '09:00', estimatedDurationHours: 4, customerAvailability: '08:30-16:00', staffUserId: fitterUser.id, instructions: 'Door code 1234' });
   assert.equal(job.status.code, 'FITTING_BOOKED');
-  job = await office.post(`/jobs/${jobId}/bookings`, { type: 'fitting', scheduledDate: today, slot: 'AM', staffUserId: fitterUser.id });
+  job = await office.post(`/jobs/${jobId}/bookings`, { type: 'fitting', scheduledDate: today, slot: 'AM', startTime: '09:00', estimatedDurationHours: 4, customerAvailability: '09:00-15:00', staffUserId: fitterUser.id });
   assert.equal(job.status.code, 'FITTING_TODAY');
   const bookingId = job.bookings[0].id;
-  ok('Fitting booked in 3 days → Fitting Booked; moved to today → Fitting Today (set from the date)');
+  assert.equal(job.bookings[0].startTime, '09:00');
+  assert.equal(job.bookings[0].estimatedDurationHours, 4);
+  ok('Fitting booked with startTime/duration/customerAvailability → Fitting Today');
 
   const work = await fitter.get('/my-work?scope=today');
   assert.ok(work.some((w: any) => String(w.jobId) === String(jobId)));
   const fj = await fitter.get(`/jobs/${jobId}`);
   assert.equal(fj.money, null, 'fitter sees no prices');
+  assert.equal(fj.customer.email, undefined, 'fitter does not see customer email');
+  assert.equal(fj.customer.addressLine1, undefined, 'fitter does not see customer billing address');
+  assert.equal(fj.shipping.shippingCost, undefined, 'fitter does not see shipping cost');
+  assert.equal(fj.payments.length, 0, 'fitter sees no payments');
+  assert.equal(fj.invoice, null, 'fitter sees no invoice');
+  assert.ok(fj.workItems.every((w: any) => w.unitPrice === undefined && w.lineTotal === undefined), 'fitter work items exclude prices');
   assert.equal(fj.measurement.rooms.length, 2);
   await fitter.raw('POST', `/jobs/${jobId}/payments`, { amount: 10, method: 'cash' }, [403]);
   await fitter.raw('GET', '/admin/settings', undefined, [403]);
-  ok('Fitter: sees rooms & address on phone, no prices, cannot take payments or open admin');
+  await fitter.raw('GET', `/quotes/${q.id}/pdf`, undefined, [403]);
+  await fitter.raw('GET', `/jobs/${jobId}/invoice/pdf`, undefined, [403]);
+  ok('Fitter strict scoping: rooms/siteAddress/workItems visible, no prices/email/payments/PDFs/admin');
 
   const sj = await surveyorC.get(`/jobs/${jobId}`);
   assert.ok(sj.money, 'surveyor sees prices');
@@ -341,27 +402,34 @@ async function main(admin: Client) {
   job = await office.post(`/jobs/${jobId}/invoice`);
   assert.equal(job.status.code, 'BALANCE_PENDING');
   assert.equal(job.invoice.total, 1238.06);
-  assert.equal(job.invoice.balance, 928.54);
-  ok(`Invoice ${job.invoice.invoiceNumber} from accepted quote: £1,238.06, balance £928.54`);
+  const invBalAfterDep = round2(1238.06 - expectedDeposit);
+  assert.equal(job.invoice.balance, invBalAfterDep);
+  const invPdfRes = await fetch(`${API}/api/rabs/jobs/${jobId}/invoice/pdf`, { headers: { Authorization: `Bearer ${await login(OFFICE, PASSWORD)}` } });
+  assert.equal(invPdfRes.status, 200);
+  assert.match(invPdfRes.headers.get('content-type') || '', /application\/pdf/);
+  ok(`Invoice ${job.invoice.invoiceNumber} from accepted quote: £1,238.06, balance £${invBalAfterDep.toFixed(2)} & Invoice PDF verified`);
 
   job = await office.post(`/jobs/${jobId}/variations`, { description: 'Extra door bar for WC', netAmount: 50, approve: true });
   assert.equal(job.invoice.total, 1298.06);
-  assert.equal(job.money.balance, 988.54);
-  ok('Approved variation £50 + VAT → invoice £1,298.06, balance £988.54');
+  const balAfterVar = round2(1298.06 - expectedDeposit);
+  assert.equal(job.money.balance, balAfterVar);
+  ok(`Approved variation £50 + VAT → invoice £1,298.06, balance £${balAfterVar.toFixed(2)}`);
 
   job = await office.post(`/jobs/${jobId}/payments`, { amount: 500, method: 'card' });
   assert.equal(job.status.code, 'BALANCE_PENDING');
-  assert.equal(job.money.balance, 488.54);
+  const balAfter500 = round2(balAfterVar - 500);
+  assert.equal(job.money.balance, balAfter500);
   const over2 = await office.raw('POST', `/jobs/${jobId}/payments`, { amount: 1000, method: 'card' }, [400]);
   assert.match(over2.data.error.message, /outstanding balance/);
   job = await office.post(`/jobs/${jobId}/payments`, { amount: 100, method: 'card', kind: 'refund' });
-  assert.equal(job.money.balance, 588.54);
-  job = await office.post(`/jobs/${jobId}/payments`, { amount: 588.54, method: 'bank_transfer', reference: 'BAL-SMITH' });
+  const balAfterRefund = round2(balAfter500 + 100);
+  assert.equal(job.money.balance, balAfterRefund);
+  job = await office.post(`/jobs/${jobId}/payments`, { amount: balAfterRefund, method: 'bank_transfer', reference: 'BAL-SMITH' });
   assert.equal(job.status.code, 'FULLY_PAID');
   assert.equal(job.invoice.status, 'paid');
   assert.equal(job.money.balance, 0);
   assert.equal(job.nextAction.label, 'CLOSE JOB');
-  ok('Part payment £500, overpayment refused, £100 refund, final £588.54 → Fully Paid (NEXT: CLOSE JOB)');
+  ok(`Part payment £500, overpayment refused, £100 refund, final £${balAfterRefund.toFixed(2)} → Fully Paid (NEXT: CLOSE JOB)`);
 
   job = await office.post(`/jobs/${jobId}/close`, {});
   assert.equal(job.status.code, 'CLOSED');
@@ -400,7 +468,7 @@ async function main(admin: Client) {
   assert.ok(settingsAudit.some((a: any) => a.entity === 'settings' && a.field === 'quotePrefix'), 'prefix change audited');
   ok(`Admin VAT 15%, deposit 30%, prefix QT- → new quote ${sq1.quoteNumber} uses them (all audited), then restored`);
 
-  await office.post(`/quotes/${sq1.id}/send`);
+  await office.post(`/quotes/${sq1.id}/send`, { sendEmail: false, sendWhatsapp: true });
   await office.patch(`/rooms/${kitchen.id}`, { lengthM: 4 });
   const sq2 = await office.post(`/jobs/${side.job.id}/quotes`, {});
   assert.notEqual(sq2.id, sq1.id);
@@ -452,6 +520,140 @@ async function main(admin: Client) {
   const wrong = await admin.raw('DELETE', `/admin/jobs/${del.job.id}`, { confirm: 'RJ-0000' }, [400]);
   assert.match(wrong.data.error.message, /Type the job number/);
   ok('Delete job: office refused; admin must type the exact job number');
+
+  // ---- V2 features verification -------------------------------------------------------------------
+  // 1. Units & Job summary fields
+  const jobList = await office.get('/jobs');
+  const firstListed = jobList.data.find((x: any) => x.id === String(jobId));
+  assert.ok(firstListed && firstListed.totalAreaM2 === 32 && firstListed.sqm === 32, 'job summary carries sqm');
+  assert.ok(firstListed.totalAreaSqyd > 38 && firstListed.sqyd === firstListed.totalAreaSqyd, 'job summary carries sqyd');
+  const sqydPreview = await office.post('/calc/room', { name: 'SqYd Room', areaUnit: 'sqyd', areaInput: 23.92 });
+  assert.equal(sqydPreview.areaM2, 20, 'sqyd input converts cleanly to m2');
+  ok('Units: dual m² / sq yd on job summary, rooms & quote payloads');
+
+  // 2. Room Categories CRUD
+  const newCat = await admin.post('/admin/room-categories', { name: `E2E Mezzanine ${Date.now()}`, sortOrder: 99 });
+  restore.push({ what: 'delete test room category', run: () => admin.del(`/admin/room-categories/${newCat.id}`) });
+  await admin.patch(`/admin/room-categories/${newCat.id}`, { name: `${newCat.name} Updated` });
+  const catList = await office.get('/room-categories');
+  assert.ok(catList.some((c: any) => c.id === String(newCat.id)));
+  ok('Room Categories CRUD verified');
+
+  // 3. Dynamic Accessories CRUD + min sell check
+  const newAcc = await admin.post('/admin/accessories', {
+    name: `E2E Luxury Underlay ${Date.now()}`,
+    unit: 'm2',
+    defaultPrice: 12.5,
+    minSellPrice: 10,
+    costPrice: 5,
+    accessoryBasis: 'area',
+    accessoryFactor: 1
+  });
+  restore.push({ what: 'delete test accessory', run: () => admin.del(`/admin/accessories/${newAcc.id}?hard=true`) });
+  const accList = await office.get('/accessories');
+  assert.ok(accList.some((a: any) => a.id === String(newAcc.id)));
+  await admin.patch(`/admin/accessories/${newAcc.id}`, { defaultPrice: 13 });
+  ok('Dynamic Accessories CRUD verified');
+
+  // 4. Simplified line entry (bulk add, quick-add, copy-from, recent quotes) + dynamic deposit + shipping + PDF
+  let v2Job = await newEnquiry(office, 'E2E V2 Comprehensive', { areaUnit: 'sqyd', shippingMethod: 'standard', shippingAddress: '22 High St, ST1 2AB', shippingCost: 25 });
+  const v2M = await office.post(`/jobs/${v2Job.job.id}/measurement`, {});
+  await office.post(`/measurements/${v2M.id}/rooms`, { roomCategoryId: newCat.id, areaUnit: 'sqyd', areaInput: 11.96, productId: twist.id });
+  const v2Q = await office.post(`/jobs/${v2Job.job.id}/quotes`, {});
+  assert.equal(v2Q.displayAreaUnit, 'sqyd');
+  // Bulk add + quick-add + copy-from
+  await office.post(`/quotes/${v2Q.id}/lines/bulk`, {
+    lines: [
+      { description: 'Bulk stair nosing', qty: 2, unitPrice: 15 },
+      { accessoryId: newAcc.id, qty: 10 }
+    ]
+  });
+  await office.post(`/quotes/${v2Q.id}/lines/quick-add`, { items: [{ description: 'Quick-add uplift', qty: 1, unitPrice: 30 }] });
+  const recentQuotes = await office.get('/quotes/recent?limit=10');
+  assert.ok(recentQuotes.some((rq: any) => rq.id === String(v2Q.id)));
+  await office.post(`/quotes/${v2Q.id}/copy-from/${q.id}`, { mode: 'append', includeCustomOnly: false });
+  // Min-sell guard on accessory line without overrideReason for office
+  await office.raw('POST', `/quotes/${v2Q.id}/lines`, { accessoryId: newAcc.id, qty: 2, unitPrice: 5 }, [400]);
+  // Dynamic fixed deposit on job -> reflects on draft quote AND flows into converted job deposit
+  await office.patch(`/jobs/${v2Job.job.id}/deposit`, { depositMode: 'fixed', depositFixedAmount: 150 });
+  const v2AfterDep = await office.get(`/jobs/${v2Job.job.id}`);
+  assert.equal(v2AfterDep.currentQuote.quote.depositRequired, 150);
+  // Accept & test shipping update flowing into total
+  v2Job = await office.post(`/quotes/${v2Q.id}/accept`, { convert: true });
+  assert.equal(v2Job.money.depositRequired, 150);
+  const totalBeforeShip = v2Job.money.total;
+  const shipRes = await office.patch(`/jobs/${v2Job.job.id}/shipping`, {
+    shippingMethod: 'express',
+    shippingCost: 45,
+    shippingCarrier: 'DHL',
+    shippingTrackingNumber: 'RABS-TRK-001',
+    shippingStatus: 'dispatched'
+  });
+  assert.equal(shipRes.shippingCost, 45);
+  assert.equal(shipRes.shippingStatus, 'dispatched');
+  const v2AfterShip = await office.get(`/jobs/${v2Job.job.id}`);
+  assert.ok(v2AfterShip.money.total > totalBeforeShip, 'shipping cost increase flows into job total');
+  ok('Bulk/quick-add/copy quote lines, min-sell guard, dynamic deposit & shipping total flow verified');
+
+  // 5. Fitting overlap conflict check
+  const conflictDate = addDays(londonToday(), 5);
+  const bFirst = await office.post(`/jobs/${del.job.id}/bookings`, {
+    type: 'fitting',
+    scheduledDate: conflictDate,
+    startTime: '10:00',
+    estimatedDurationHours: 3,
+    customerAvailability: '09:30-16:00',
+    staffUserId: fitterUser.id
+  });
+  assert.ok(bFirst.bookings.length >= 1);
+  const conflictCheck = await office.get(`/bookings/conflicts?staffUserId=${fitterUser.id}&scheduledDate=${conflictDate}&startTime=11:00&estimatedDurationHours=2`);
+  assert.equal(conflictCheck.hasConflict, true);
+  // Trying to book another job onto the same fitter & overlapping window returns 409
+  await office.patch(`/jobs/${v2Job.job.id}`, { requiresFitting: true });
+  await office.raw(
+    'POST',
+    `/jobs/${v2Job.job.id}/bookings`,
+    { type: 'fitting', scheduledDate: conflictDate, startTime: '11:00', estimatedDurationHours: 2, staffUserId: fitterUser.id },
+    [409]
+  );
+  ok('Fitting schedule overlap conflict check (409) verified');
+
+  // 6. Media policy toggle + restore
+  const origMediaPolicy = await admin.get('/admin/media-policy');
+  restore.push({ what: 'restore mediaPolicy', run: () => admin.put('/admin/media-policy', origMediaPolicy) });
+  await admin.put('/admin/media-policy', {
+    mediaPolicy: { ...origMediaPolicy.mediaPolicy, measurement: { enabled: true, required: true, minCount: 1, photoKinds: ['room_photo'] } }
+  });
+  let mediaTestJob = await newEnquiry(office, 'E2E Media Policy');
+  const mtM = await office.post(`/jobs/${mediaTestJob.job.id}/measurement`, {});
+  await office.post(`/measurements/${mtM.id}/rooms`, { name: 'Hall', unitInput: 'm', lengthM: 2, widthM: 2, productId: twist.id });
+  await office.raw('POST', `/jobs/${mediaTestJob.job.id}/quotes`, {}, [400]);
+  await admin.put('/admin/media-policy', origMediaPolicy);
+  restore.pop();
+  ok('Configurable media policy enforced & restored');
+
+  // 7. Letterhead update + logo upload + restore
+  const origLh = (await admin.get('/admin/letterhead')).resolved;
+  restore.push({ what: 'restore letterhead', run: () => admin.put('/admin/letterhead', origLh) });
+  await admin.put('/admin/letterhead', { ...origLh, businessName: 'RABS Test Interiors Ltd', primaryColor: '#1E293B' });
+  const logoFd = new FormData();
+  logoFd.append('logo', new Blob([tinyPng(2)], { type: 'image/png' }), 'test-logo.png');
+  const logoRes = await admin.post('/admin/letterhead/logo', logoFd);
+  assert.ok(logoRes.letterhead.logoUrl);
+  await admin.put('/admin/letterhead', origLh);
+  restore.pop();
+  ok('Letterhead settings & logo upload verified and restored');
+
+  // 8. Notify status, manual notify, reminders run & logs
+  const nStatus = await office.get('/notify/status');
+  assert.ok('email' in nStatus && 'whatsapp' in nStatus && 'sms' in nStatus);
+  await office.post(`/jobs/${jobId}/notify`, { channel: 'whatsapp', message: 'Automated test ping' });
+  await office.post(`/jobs/${jobId}/invoice/send`, { sendEmail: false, sendWhatsapp: true });
+  const remRun = await admin.post('/admin/reminders/run', { dryRun: true });
+  assert.ok(typeof remRun.checked === 'number');
+  const remLogs = await admin.get('/admin/reminders/logs?limit=20');
+  assert.ok(Array.isArray(remLogs));
+  ok('WhatsApp status, job notify, invoice send & deduplicated reminders scheduler verified');
 }
 
 async function cleanup(admin: Client | null) {

@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import {
   ftInToMetres, metresToFtIn, roomDimensions, rollCutArea, productQuantity, accessoryQuantity,
-  labourCharge, quoteTotals, depositRequired, balanceDue, addVat
+  labourCharge, quoteTotals, depositRequired, balanceDue, addVat, m2ToSqyd, sqydToM2, areaFromInput, M2_TO_SQYD
 } from '../services/rabs/rabsCalc.js';
 import { deriveStatus, DEFAULT_STATUSES, PROGRESS_STEPS } from '../services/rabs/rabsWorkflow.js';
 
@@ -208,15 +208,49 @@ t('progress bar labels match the spec exactly', () => {
   );
 });
 
-t('status colours match the spec', () => {
-  const c = Object.fromEntries(DEFAULT_STATUSES.map((s) => [s.code, s.color.toUpperCase()]));
-  const want: Record<string, string> = {
-    NEW: '#6B7280', APPOINTMENT: '#2563EB', MEASUREMENT: '#7C3AED', QUOTE_DRAFT: '#D1D5DB', QUOTE_SENT: '#F59E0B', ACCEPTED: '#16A34A',
-    DEPOSIT_PENDING: '#EA580C', CONFIRMED: '#0D9488', MATERIALS_PENDING: '#DC2626', READY_TO_FIT: '#0E9F9A', FITTING_BOOKED: '#2563EB',
-    FITTING_TODAY: '#FACC15', FITTING_COMPLETE: '#16A34A', DELIVERY_BOOKED: '#2563EB', DELIVERY_COMPLETE: '#16A34A', BALANCE_PENDING: '#EA580C',
-    FULLY_PAID: '#166534', ISSUE: '#DC2626', CLOSED: '#111111'
-  };
-  for (const [k, v] of Object.entries(want)) assert.equal(c[k], v, k);
+function relativeLuminance(hex: string) {
+  const c = hex.replace('#', '');
+  const nums = [0, 2, 4].map((i) => {
+    const v = parseInt(c.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * nums[0] + 0.7152 * nums[1] + 0.0722 * nums[2];
+}
+function contrastRatio(hexA: string, hexB: string) {
+  const l1 = relativeLuminance(hexA);
+  const l2 = relativeLuminance(hexB);
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+t('status colours are distinct and WCAG AA accessible (>= 4.5:1)', () => {
+  const colors = DEFAULT_STATUSES.map((s) => s.color.toUpperCase());
+  assert.equal(new Set(colors).size, DEFAULT_STATUSES.length, 'every workflow status must have a unique colour');
+  for (const s of DEFAULT_STATUSES) {
+    assert.match(s.color, /^#[0-9A-Fa-f]{6}$/, `${s.code} color hex`);
+    assert.match(s.textColor, /^#[0-9A-Fa-f]{6}$/, `${s.code} textColor hex`);
+    const cr = contrastRatio(s.color, s.textColor);
+    assert.ok(cr >= 4.5, `${s.code} (${s.color} on ${s.textColor}) contrast ${cr.toFixed(2)} < 4.5`);
+  }
+});
+
+t('unit conversions m² ↔ sq yd (1 m² = 1.19599 yd²)', () => {
+  assert.equal(M2_TO_SQYD, 1.19599);
+  assert.equal(m2ToSqyd(10), 11.96);
+  assert.equal(sqydToM2(11.9599), 10);
+  const fromM2 = areaFromInput(20, 'm2');
+  assert.equal(fromM2.areaM2, 20);
+  assert.equal(fromM2.areaSqyd, 23.92);
+  assert.equal(fromM2.areaUnit, 'm2');
+  const fromSqyd = areaFromInput(23.9198, 'sqyd');
+  assert.equal(fromSqyd.areaM2, 20);
+  assert.equal(fromSqyd.areaSqyd, 23.92);
+  assert.equal(fromSqyd.areaUnit, 'sqyd');
+});
+
+t('50% default initial deposit calculation', () => {
+  assert.equal(depositRequired(1238.06, { depositMode: 'percent', depositPercent: 50, depositFixedAmount: 0, depositMinAmount: 0 }), 619.03);
 });
 
 t('next-step buttons match the spec table', () => {

@@ -3,8 +3,9 @@
 
 import { Suspense, useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
-import { Printer } from 'lucide-react';
-import { BrandWordmark } from '@/components/brand-wordmark';
+import { Download, Printer } from 'lucide-react';
+import { toast } from 'sonner';
+import { letterheadFrom, DEFAULT_LOGO } from '@/lib/rabs-letterhead';
 import { useRabs } from '@/components/rabs/shell';
 import { rabs, errMsg, gbp, num, fmtDate, UNIT_LABEL } from '@/lib/rabs-api';
 
@@ -23,6 +24,10 @@ function PrintDoc() {
   const [agg, setAgg] = useState<any>(null);
   const [quote, setQuote] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
+  const sp = useSearchParams();
+  const [hideM, setHideM] = useState<boolean | null>(null);
+  const [hideC, setHideC] = useState<boolean | null>(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -39,7 +44,13 @@ function PrintDoc() {
   if (error) return <div className="p-6 text-red-700">{error}</div>;
   if (!agg || !meta) return <div className="p-6 text-neutral-500">Preparing document…</div>;
 
-  const company = meta.settings.companyDetails || {};
+  const lh = letterheadFrom(meta.settings);
+  const pd = meta.settings.printDefaults;
+  const qp = (k: string) => (sp.get(k) === '1' ? true : sp.get(k) === '0' ? false : null);
+  const hideMeasurements = hideM ?? qp('hideMeasurements') ?? !!pd?.hideMeasurements;
+  const hideCustomerDetails = hideC ?? qp('hideCustomerDetails') ?? !!pd?.hideCustomerDetails;
+  const primary = lh.primaryColor;
+  const accent = lh.accentColor;
   const { customer, job, invoice, payments } = agg;
   const isInvoice = doc === 'invoice';
   if (isInvoice && !invoice) return <div className="p-6">No invoice has been generated for this job yet.</div>;
@@ -69,39 +80,80 @@ function PrintDoc() {
         ? Math.round((invoice.vatAmount / invoice.netTotal) * 1000) / 1000
         : Number(meta.settings.vatRate || 0);
 
+  const downloadPdf = async () => {
+    setPdfBusy(true);
+    try {
+      const path = isInvoice ? `/jobs/${id}/invoice/pdf` : `/quotes/${q.id}/pdf`;
+      const blob = await rabs.blob(path, { hideMeasurements: hideMeasurements ? 1 : 0, hideCustomerDetails: hideCustomerDetails ? 1 : 0, download: 1 });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${number}.pdf`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e: any) {
+      toast.error(e?.response?.status === 404 ? 'PDF download isn’t available on the server yet — use Print instead.' : errMsg(e));
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-neutral-100 print:bg-white text-neutral-900">
-      <div className="print:hidden sticky top-0 bg-white border-b px-4 py-3 flex items-center justify-between">
+    <div className="min-h-screen bg-neutral-100 print:bg-white text-neutral-900" style={{ ['--lh-primary' as any]: primary }}>
+      <div className="print:hidden sticky top-0 z-10 bg-white border-b px-3 sm:px-4 py-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <span className="font-semibold">
           {isInvoice ? 'Invoice' : 'Quotation'} {number}
         </span>
-        <button onClick={() => window.print()} className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-brand text-white font-semibold">
-          <Printer size={16} /> Print / Save PDF
-        </button>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" className="h-4 w-4 accent-[#A31F24]" checked={hideMeasurements} onChange={(e) => setHideM(e.target.checked)} /> Hide measurements
+          </label>
+          <label className="inline-flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" className="h-4 w-4 accent-[#A31F24]" checked={hideCustomerDetails} onChange={(e) => setHideC(e.target.checked)} /> Hide customer details
+          </label>
+          <button onClick={downloadPdf} disabled={pdfBusy} className="inline-flex items-center gap-2 h-10 px-4 rounded-xl border border-neutral-300 font-semibold disabled:opacity-50">
+            <Download size={16} /> {pdfBusy ? 'Preparing…' : 'PDF'}
+          </button>
+          <button onClick={() => window.print()} className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-brand text-white font-semibold">
+            <Printer size={16} /> Print
+          </button>
+        </div>
       </div>
       <div className="max-w-[210mm] mx-auto bg-white my-6 print:my-0 p-8 md:p-12 shadow print:shadow-none text-[13px] leading-relaxed">
-        <div className="flex items-start justify-between gap-6 border-b-4 border-brand pb-5">
-          <div>
-            <BrandWordmark tone="onLight" size="md" />
-            {company.tagline && <div className="text-xs text-neutral-500 mt-1">{company.tagline}</div>}
+        <div className="flex items-start justify-between gap-6 pb-5" style={{ borderBottom: `4px solid ${primary}` }}>
+          <div className="flex items-center gap-3 min-w-0">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={lh.logoUrl || DEFAULT_LOGO} alt="" className="h-16 w-16 rounded-full object-contain shrink-0" />
+            <div className="min-w-0">
+              <div className="text-lg font-extrabold break-words" style={{ color: primary }}>
+                {lh.businessName}
+              </div>
+              {lh.tagline && <div className="text-xs text-neutral-500 mt-0.5">{lh.tagline}</div>}
+            </div>
           </div>
           <div className="text-right text-xs text-neutral-600">
-            <div className="font-bold text-neutral-900">{company.name || 'RABS Carpets & Furniture'}</div>
-            {company.address && <div>{company.address}</div>}
-            {company.phone && <div>Tel {company.phone}</div>}
-            {company.email && <div>{company.email}</div>}
-            {company.vatNumber && <div>VAT {company.vatNumber}</div>}
+            {lh.address && <div className="whitespace-pre-line">{lh.address}</div>}
+            {lh.phone && <div>Tel {lh.phone}</div>}
+            {lh.email && <div>{lh.email}</div>}
+            {lh.website && <div>{lh.website}</div>}
+            {lh.vatNumber && <div>VAT {lh.vatNumber}</div>}
+            {lh.companyNumber && <div>Company no. {lh.companyNumber}</div>}
           </div>
         </div>
+        <div className="h-0.5 -mt-0.5" style={{ background: accent }} />
 
         <div className="flex justify-between gap-6 mt-6">
           <div>
             <div className="text-xs uppercase tracking-wider text-neutral-500 font-bold">{isInvoice ? 'Invoice to' : 'Prepared for'}</div>
             <div className="font-bold text-base">{customer.name}</div>
-            <div>{customer.addressLine1}</div>
-            {customer.addressLine2 && <div>{customer.addressLine2}</div>}
-            <div>{[customer.city, customer.postcode].filter(Boolean).join(' ')}</div>
-            {customer.phone && <div className="text-neutral-600">{customer.phone}</div>}
+            {!hideCustomerDetails && (
+              <>
+                <div>{customer.addressLine1}</div>
+                {customer.addressLine2 && <div>{customer.addressLine2}</div>}
+                <div>{[customer.city, customer.postcode].filter(Boolean).join(' ')}</div>
+                {customer.phone && <div className="text-neutral-600">{customer.phone}</div>}
+              </>
+            )}
           </div>
           <div className="text-right">
             <div className="text-3xl font-extrabold tracking-tight">{isInvoice ? 'INVOICE' : 'QUOTATION'}</div>
@@ -129,11 +181,11 @@ function PrintDoc() {
             </table>
           </div>
         </div>
-        {agg.siteAddress && agg.siteAddress !== customer.address && <div className="mt-3 text-xs text-neutral-600">Site: {agg.siteAddress}</div>}
+        {!hideCustomerDetails && agg.siteAddress && agg.siteAddress !== customer.address && <div className="mt-3 text-xs text-neutral-600">Site: {agg.siteAddress}</div>}
 
         <table className="w-full mt-6 border-collapse">
           <thead>
-            <tr className="bg-neutral-900 text-white text-xs">
+            <tr className="text-white text-xs" style={{ background: primary }}>
               <th className="text-left px-2 py-2">Description</th>
               <th className="text-right px-2 py-2 w-16">Qty</th>
               <th className="text-right px-2 py-2 w-24">Price</th>
@@ -142,7 +194,7 @@ function PrintDoc() {
           </thead>
           <tbody>
             {[...groups.entries()].map(([room, ls]) => (
-              <GroupRows key={room || 'none'} room={room} lines={ls} />
+              <GroupRows key={room || 'none'} room={room} lines={ls} hideMeasurements={hideMeasurements} />
             ))}
           </tbody>
         </table>
@@ -159,14 +211,14 @@ function PrintDoc() {
               )}
               <TRow label="Total before VAT" value={gbp(isInvoice ? invoice.netTotal : q.netTotal)} />
               <TRow label={`VAT ${num((vatRate || 0) * 100)}%`} value={gbp(isInvoice ? invoice.vatAmount : q.vatAmount)} />
-              <tr className="border-t-2 border-neutral-900">
+              <tr style={{ borderTop: `2px solid ${primary}` }}>
                 <td className="py-2 font-extrabold text-base">Total</td>
                 <td className="py-2 text-right font-extrabold text-base">{gbp(isInvoice ? invoice.total : q.total)}</td>
               </tr>
               {isInvoice ? (
                 <>
                   <TRow label="Paid" value={`−${gbp(paid)}`} />
-                  <tr className="bg-brand/10">
+                  <tr style={{ background: `${accent}33` }}>
                     <td className="py-2 px-1 font-bold">Balance due</td>
                     <td className="py-2 px-1 text-right font-bold">{gbp(invoice.balance)}</td>
                   </tr>
@@ -202,10 +254,10 @@ function PrintDoc() {
           </div>
         )}
 
-        {!isInvoice && (q.notes || meta.settings.quoteTerms) && (
+        {!isInvoice && (q.notes || lh.terms) && (
           <div className="mt-8 text-xs text-neutral-600 space-y-2">
             {q.notes && <p className="whitespace-pre-line">{q.notes}</p>}
-            {meta.settings.quoteTerms && <p className="whitespace-pre-line">{meta.settings.quoteTerms}</p>}
+            {lh.terms && <p className="whitespace-pre-line">{lh.terms}</p>}
           </div>
         )}
         {!isInvoice && (
@@ -214,18 +266,25 @@ function PrintDoc() {
             <div className="border-t border-neutral-400 pt-1">Date</div>
           </div>
         )}
-        {meta.settings.documentFooter && <div className="mt-10 pt-3 border-t text-center text-[11px] text-neutral-500 whitespace-pre-line">{meta.settings.documentFooter}</div>}
+        {(lh.footer || (isInvoice && lh.bankDetails)) && (
+          <div className="mt-10 pt-3 text-center text-[11px] text-neutral-500 whitespace-pre-line" style={{ borderTop: `1px solid ${accent}` }}>
+            {isInvoice && lh.bankDetails ? `Bank: ${lh.bankDetails}\n` : ''}
+            {lh.footer}
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
-function GroupRows({ room, lines }: { room: string; lines: Array<{ description: string; qty: number; unit: string; unitPrice: number; total: number }> }) {
+const MEASURED_UNITS = new Set(['m²', 'm2', 'sq yd', 'sqyd', 'm', 'linear_m']);
+
+function GroupRows({ room, lines, hideMeasurements }: { room: string; lines: Array<{ description: string; qty: number; unit: string; unitPrice: number; total: number }>; hideMeasurements?: boolean }) {
   return (
     <>
       {room && (
         <tr>
-          <td colSpan={4} className="pt-3 pb-1 px-2 font-bold text-brand-700 border-b border-neutral-300">
+          <td colSpan={4} className="pt-3 pb-1 px-2 font-bold border-b border-neutral-300" style={{ color: 'var(--lh-primary, #A31F24)' }}>
             {room}
           </td>
         </tr>
@@ -233,10 +292,8 @@ function GroupRows({ room, lines }: { room: string; lines: Array<{ description: 
       {lines.map((l, i) => (
         <tr key={i} className="border-b border-neutral-100">
           <td className="px-2 py-1.5">{l.description}</td>
-          <td className="px-2 py-1.5 text-right whitespace-nowrap">
-            {num(l.qty)} {l.unit}
-          </td>
-          <td className="px-2 py-1.5 text-right">{gbp(l.unitPrice)}</td>
+          <td className="px-2 py-1.5 text-right whitespace-nowrap">{hideMeasurements && MEASURED_UNITS.has(String(l.unit)) ? '' : `${num(l.qty)} ${l.unit}`}</td>
+          <td className="px-2 py-1.5 text-right">{hideMeasurements && MEASURED_UNITS.has(String(l.unit)) ? '' : gbp(l.unitPrice)}</td>
           <td className="px-2 py-1.5 text-right font-semibold">{gbp(l.total)}</td>
         </tr>
       ))}

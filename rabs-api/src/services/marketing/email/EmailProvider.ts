@@ -5,6 +5,12 @@ export type EmailAddress = {
   name?: string;
 };
 
+export type EmailAttachment = {
+  filename: string;
+  content: Buffer | string;
+  contentType?: string;
+};
+
 export type TransactionalMail = {
   to: EmailAddress | string;
   subject: string;
@@ -12,6 +18,7 @@ export type TransactionalMail = {
   text?: string;
   from?: EmailAddress;
   replyTo?: string;
+  attachments?: EmailAttachment[];
   /** Custom args returned in webhooks (e.g. campaignId, sendId). */
   customArgs?: Record<string, string>;
 };

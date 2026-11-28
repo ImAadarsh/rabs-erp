@@ -1,0 +1,6 @@
+Section,Feature,Detail,Fields and data,Rules,Source
+6 Deposit and Advance,Record the deposit,Staff record the deposit. They do not re-enter the job.,Deposit amount,"When the required deposit conditions are met, the job becomes confirmed. Status colour for Deposit Pending is orange. Confirmed is teal.",Screenshot flow
+6 Deposit and Advance,Advance invoice,"The advance is an invoice and payment record, not a note.","Invoice amount, due date, payment status, payment date, method, reference, remaining balance",Remaining balance is always visible.,Addendum section 3
+6 Deposit and Advance,Payment reminders,Due and overdue reminders are created and the history is kept on the customer and job.,"Reminder date, who followed up, outcome",Staff can see what has already been done.,Addendum section 3
+6 Deposit and Advance,Dashboard,Outstanding customer balances and overdue payments are visible to authorised staff.,"Balance, overdue flag",Shown on the management dashboard.,Addendum section 3
+6 Deposit and Advance,Next action,"After job or deposit, the button is NEXT: CHECK MATERIALS.",Button,Deposit does not skip the material check.,Screenshot next-action table

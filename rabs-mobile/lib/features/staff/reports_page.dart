@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api_client.dart';
 import '../../core/auth_state.dart';
 import '../../core/theme.dart';
+import '../../shared/responsive.dart';
 import '../../shared/widgets.dart';
 
 class ReportsPage extends ConsumerStatefulWidget {
@@ -77,8 +78,8 @@ class _ReportsPageState extends ConsumerState<ReportsPage> {
     return SafeArea(
       child: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+        child: PageBody(
+          maxWidth: 1000,
           children: [
             const BrandHeader(subtitle: 'Numbers that help you run the week'),
             const SizedBox(height: 12),

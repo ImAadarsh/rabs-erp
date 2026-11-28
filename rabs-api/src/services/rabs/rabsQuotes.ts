@@ -3,9 +3,13 @@ import { AppDataSource } from '@config/data-source.js';
 import {
   RabsJob, RabsMeasurement, RabsRoom, RabsRoomAccessory, RabsProduct, RabsLabourRule, RabsQuote, RabsQuoteLine, RabsPriceAudit, RabsCustomer
 } from '@entities/rabs/RabsEntities.js';
-import { Ctx, bad, conflict, notFound, loadJob, nextNumber, addTimeline, recomputeJob, requireCap, getSettings } from './rabsCore.js';
-import { productQuantity, labourCharge, quoteTotals, depositRequired, round2, type RoomDims } from './rabsCalc.js';
-import { notifyEmail } from './rabsNotify.js';
+import {
+  Ctx, bad, conflict, notFound, loadJob, nextNumber, addTimeline, recomputeJob, requireCap, getSettings,
+  effectiveDepositRule, assertRequiredMedia
+} from './rabsCore.js';
+import { productQuantity, accessoryQuantity, labourCharge, quoteTotals, depositRequired, round2, m2ToSqyd, type RoomDims } from './rabsCalc.js';
+import { notifyEmail, notifyWhatsApp, whatsappTemplates } from './rabsNotify.js';
+import { buildQuotePdfBuffer, resolveLetterhead, type PrintOptions } from './rabsPdf.js';
 
 const R = {
   jobs: () => AppDataSource.getRepository(RabsJob),
@@ -27,9 +31,60 @@ function pickLabourRules(rules: RabsLabourRule[], product: RabsProduct, room: Ra
   const forCat = rules.filter((r) => r.category === product.category);
   const pool = forCat.length ? forCat : rules.filter((r) => r.category === 'ANY' && product.kind === 'flooring');
   const name = room.name.toLowerCase();
-  // General rules always apply; room-specific rules (e.g. "Stairs") are added on top.
   const chosen = pool.filter((r) => !r.roomType || name.includes(r.roomType.toLowerCase()));
   return chosen.filter((r) => r.basis !== 'per_stair' || room.stairs > 0);
+}
+
+/** Decorate quote and line objects with canonical + converted area fields (m² & sq yd). */
+export async function decorateQuotePayload(
+  ctx: Pick<Ctx, 'orgId' | 'settings'>,
+  q: RabsQuote,
+  lines: RabsQuoteLine[],
+  job?: RabsJob | null
+) {
+  const rooms = q.measurementId
+    ? await R.rooms().find({ where: { measurementId: q.measurementId }, order: { sortOrder: 'ASC', id: 'ASC' } })
+    : [];
+  const roomMap = new Map(rooms.map((r) => [r.id, r]));
+
+  let totalAreaM2 = round2(rooms.reduce((s, r) => s + Number(r.areaM2 || 0), 0));
+  let totalAreaSqyd = round2(rooms.reduce((s, r) => s + Number(r.areaSqyd || m2ToSqyd(r.areaM2 || 0)), 0));
+  if (totalAreaM2 === 0) {
+    for (const l of lines) {
+      if (l.meta?.areaM2) totalAreaM2 = round2(totalAreaM2 + Number(l.meta.areaM2));
+      else if (l.unit === 'm2') totalAreaM2 = round2(totalAreaM2 + Number(l.qty || 0));
+      else if (l.unit === 'sqyd') totalAreaSqyd = round2(totalAreaSqyd + Number(l.qty || 0));
+    }
+    if (totalAreaM2 > 0 && totalAreaSqyd === 0) totalAreaSqyd = m2ToSqyd(totalAreaM2);
+    if (totalAreaSqyd > 0 && totalAreaM2 === 0) totalAreaM2 = round2(totalAreaSqyd / 1.19599);
+  }
+
+  const linesOut = lines.map((l) => {
+    const r = l.roomId ? roomMap.get(l.roomId) : undefined;
+    const areaM2 = l.meta?.areaM2 ?? r?.areaM2 ?? (l.unit === 'm2' ? l.qty : null);
+    const areaSqyd = l.meta?.areaSqyd ?? r?.areaSqyd ?? (areaM2 !== null ? m2ToSqyd(Number(areaM2)) : l.unit === 'sqyd' ? l.qty : null);
+    return {
+      ...l,
+      ...(areaM2 !== null ? { areaM2: round2(Number(areaM2)), sqm: round2(Number(areaM2)) } : {}),
+      ...(areaSqyd !== null ? { areaSqyd: round2(Number(areaSqyd)), sqyd: round2(Number(areaSqyd)) } : {}),
+      originalUnit: r?.areaUnit ?? (l.unit === 'sqyd' ? 'sqyd' : l.unit === 'm2' ? 'm2' : undefined)
+    };
+  });
+
+  const resolvedJob = job ?? (await R.jobs().findOne({ where: { id: q.jobId } }));
+  const displayAreaUnit = resolvedJob?.areaUnit || ctx.settings.defaultAreaUnit || 'm2';
+
+  return {
+    quote: {
+      ...q,
+      totalAreaM2,
+      totalAreaSqyd,
+      sqm: totalAreaM2,
+      sqyd: totalAreaSqyd,
+      displayAreaUnit
+    },
+    lines: linesOut
+  };
 }
 
 /** Build every quote line automatically from the measured rooms — no retyping. */
@@ -53,7 +108,15 @@ export async function buildLinesFromMeasurement(ctx: Ctx, measurementId: string)
     const p = pmap.get(room.productId!)!;
     const dims: RoomDims = { lengthM: room.lengthM, widthM: room.widthM, areaM2: room.areaM2, areaSqyd: room.areaSqyd, perimeterM: room.perimeterM };
     const qty = round2(room.productQty ?? productQuantity(p, dims));
-    const meta = { lengthM: room.lengthM, widthM: room.widthM, areaM2: room.areaM2, areaSqyd: room.areaSqyd, perimeterM: room.perimeterM, category: p.category };
+    const meta = {
+      lengthM: room.lengthM,
+      widthM: room.widthM,
+      areaM2: room.areaM2,
+      areaSqyd: room.areaSqyd,
+      perimeterM: room.perimeterM,
+      areaUnit: room.areaUnit,
+      category: p.category
+    };
     lines.push({
       roomId: room.id,
       roomName: room.name,
@@ -103,7 +166,7 @@ export async function buildLinesFromMeasurement(ctx: Ctx, measurementId: string)
         unitPrice: l.unitPrice,
         lineCost: l.cost,
         lineTotal: l.total,
-        meta: { labourRuleId: rule.id, basis: rule.basis },
+        meta: { labourRuleId: rule.id, basis: rule.basis, areaM2: room.areaM2, areaSqyd: room.areaSqyd },
         sortOrder: order++
       });
     }
@@ -113,6 +176,7 @@ export async function buildLinesFromMeasurement(ctx: Ctx, measurementId: string)
 
 async function applyTotals(ctx: Ctx, quote: RabsQuote) {
   const lines = await R.lines().find({ where: { quoteId: quote.id } });
+  const job = await R.jobs().findOne({ where: { id: quote.jobId } });
   const s = ctx.settings;
   let t;
   try {
@@ -120,7 +184,8 @@ async function applyTotals(ctx: Ctx, quote: RabsQuote) {
   } catch (e: any) {
     throw bad(e.message);
   }
-  const deposit = depositRequired(t.total, s);
+  const depRule = effectiveDepositRule(s, job, quote);
+  const deposit = depositRequired(t.total, depRule);
   await R.quotes().update(
     { id: quote.id },
     {
@@ -158,6 +223,7 @@ export async function createQuoteFromMeasurement(ctx: Ctx, jobId: string) {
   const job = await loadJob(ctx, jobId);
   if (job.closedAt) throw conflict('This job is closed');
   if (job.acceptedQuoteId) throw conflict('A quotation has already been accepted for this job');
+  await assertRequiredMedia(ctx.orgId, 'measurement', job);
   const m = await R.meas().findOne({ where: { jobId: job.id }, order: { id: 'DESC' } });
   if (!m) throw bad('Measure the rooms first (START MEASUREMENT)');
   const lines = await buildLinesFromMeasurement(ctx, m.id);
@@ -173,6 +239,9 @@ export async function createQuoteFromMeasurement(ctx: Ctx, jobId: string) {
     const version = latest ? latest.version + 1 : 1;
     if (latest && latest.status === 'sent') await R.quotes().update({ id: latest.id }, { status: 'superseded' });
     const valid = new Date(Date.now() + settings.quoteValidityDays * 86400000);
+    const defaultDelivery =
+      latest?.deliveryCharge ??
+      (Number(job.shippingCost || 0) > 0 ? Number(job.shippingCost) : job.requiresDelivery ? settings.defaultDeliveryCharge : 0);
     quote = await R.quotes().save(
       R.quotes().create({
         organizationId: ctx.orgId,
@@ -183,8 +252,11 @@ export async function createQuoteFromMeasurement(ctx: Ctx, jobId: string) {
         status: 'draft',
         discountType: latest?.discountType ?? 'none',
         discountValue: latest?.discountValue ?? 0,
-        deliveryCharge: latest?.deliveryCharge ?? (job.requiresDelivery ? settings.defaultDeliveryCharge : 0),
+        deliveryCharge: defaultDelivery,
         vatRate: settings.vatRate,
+        depositMode: latest?.depositMode ?? job.depositMode ?? null,
+        depositPercent: latest?.depositPercent ?? job.depositPercent ?? null,
+        depositFixedAmount: latest?.depositFixedAmount ?? job.depositFixedAmount ?? null,
         notes: latest?.notes ?? null,
         validUntil: valid.toISOString().slice(0, 10),
         createdBy: ctx.userId,
@@ -199,7 +271,9 @@ export async function createQuoteFromMeasurement(ctx: Ctx, jobId: string) {
   await R.meas().update({ id: m.id }, { status: 'complete' });
   await applyTotals(ctx, quote);
   await recomputeJob(ctx, job.id);
-  return R.quotes().findOneOrFail({ where: { id: quote.id } });
+  const fresh = await R.quotes().findOneOrFail({ where: { id: quote.id } });
+  const freshLines = await R.lines().find({ where: { quoteId: fresh.id }, order: { sortOrder: 'ASC', id: 'ASC' } });
+  return (await decorateQuotePayload(ctx, fresh, freshLines, job)).quote;
 }
 
 /**
@@ -243,15 +317,19 @@ function assertDraft(q: RabsQuote) {
 }
 
 export async function getQuote(ctx: Ctx, id: string) {
+  requireCap(ctx, 'quotes', 'view_prices');
   const q = await loadQuote(ctx, id);
   const lines = await R.lines().find({ where: { quoteId: q.id }, order: { sortOrder: 'ASC', id: 'ASC' } });
-  return { quote: q, lines };
+  return decorateQuotePayload(ctx, q, lines);
 }
 
 export interface QuotePatch {
   discountType?: 'none' | 'percent' | 'fixed';
   discountValue?: number;
   deliveryCharge?: number;
+  depositMode?: 'percent' | 'fixed' | 'none' | null;
+  depositPercent?: number | null;
+  depositFixedAmount?: number | null;
   notes?: string | null;
   validUntil?: string | null;
 }
@@ -265,9 +343,18 @@ export async function updateQuote(ctx: Ctx, id: string, patch: QuotePatch) {
   if (patch.discountValue !== undefined) upd.discountValue = round2(patch.discountValue);
   if ((upd.discountType ?? q.discountType) === 'none') upd.discountValue = 0;
   if (patch.deliveryCharge !== undefined) upd.deliveryCharge = round2(patch.deliveryCharge);
+  if (patch.depositMode !== undefined) upd.depositMode = patch.depositMode;
+  if (patch.depositPercent !== undefined) upd.depositPercent = patch.depositPercent === null ? null : round2(patch.depositPercent);
+  if (patch.depositFixedAmount !== undefined) upd.depositFixedAmount = patch.depositFixedAmount === null ? null : round2(patch.depositFixedAmount);
   if (patch.notes !== undefined) upd.notes = patch.notes || null;
   if (patch.validUntil !== undefined) upd.validUntil = patch.validUntil || null;
   await R.quotes().update({ id: q.id }, upd);
+  if (patch.deliveryCharge !== undefined) {
+    const job = await R.jobs().findOne({ where: { id: q.jobId } });
+    if (job && job.shippingMethod === null) {
+      await R.jobs().update({ id: job.id }, { shippingCost: round2(patch.deliveryCharge) });
+    }
+  }
   await applyTotals(ctx, { ...q, ...upd } as RabsQuote);
   return getQuote(ctx, q.id);
 }
@@ -304,66 +391,180 @@ async function assertMinSell(
   });
 }
 
-export async function addQuoteLine(
-  ctx: Ctx,
-  id: string,
-  input: {
-    description?: string;
-    qty: number;
-    unitPrice?: number;
-    unitCost?: number;
-    unit?: string;
-    roomId?: string | null;
-    productId?: string | null;
-    overrideReason?: string | null;
-  }
-) {
-  requireCap(ctx, 'quotes');
-  const q = await loadQuote(ctx, id);
-  assertDraft(q);
+export interface QuoteLineInput {
+  description?: string;
+  qty?: number;
+  unitPrice?: number;
+  unitCost?: number;
+  unit?: string;
+  roomId?: string | null;
+  productId?: string | null;
+  accessoryId?: string | null;
+  lineType?: RabsQuoteLine['lineType'];
+  overrideReason?: string | null;
+}
+
+async function prepareQuoteLine(ctx: Ctx, q: RabsQuote, input: QuoteLineInput, sortOrder: number): Promise<LineDraft> {
   let roomName: string | null = null;
+  let room: RabsRoom | null = null;
   if (input.roomId) {
-    const room = await R.rooms().findOne({ where: { id: input.roomId, jobId: q.jobId } });
+    room = await R.rooms().findOne({ where: { id: input.roomId, jobId: q.jobId } });
     if (!room) throw bad('Room not found on this job');
     roomName = room.name;
   }
-  let productId: string | null = input.productId || null;
+  const prodId = input.productId || input.accessoryId || null;
   let description = (input.description || '').trim();
   let unit = input.unit || 'item';
   let unitCost = round2(input.unitCost ?? 0);
   let unitPrice = input.unitPrice !== undefined && input.unitPrice !== null ? round2(input.unitPrice) : NaN;
-  let lineType: RabsQuoteLine['lineType'] = 'custom';
-  if (productId) {
-    const p = await R.products().findOne({ where: { id: productId, organizationId: ctx.orgId, isActive: true } });
-    if (!p) throw notFound('Product');
+  let lineType: RabsQuoteLine['lineType'] = input.lineType || 'custom';
+  let qty = input.qty !== undefined && input.qty !== null ? round2(input.qty) : NaN;
+  let meta: any = null;
+
+  if (prodId) {
+    const p = await R.products().findOne({ where: { id: prodId, organizationId: ctx.orgId, isActive: true } });
+    if (!p) throw notFound(input.accessoryId ? 'Accessory' : 'Product');
     description = description || `${p.name}${p.colour ? ` — ${p.colour}` : ''}`;
-    unit = p.unit;
-    unitCost = Number(p.costPrice);
+    unit = input.unit || p.unit;
+    unitCost = input.unitCost !== undefined ? round2(input.unitCost) : Number(p.costPrice);
     if (Number.isNaN(unitPrice)) unitPrice = Number(p.sellPrice);
-    lineType = p.kind === 'accessory' ? 'accessory' : p.kind === 'furniture' ? 'custom' : 'product';
+    lineType = input.lineType || (p.kind === 'accessory' ? 'accessory' : p.kind === 'furniture' ? 'custom' : 'product');
+    if (Number.isNaN(qty)) {
+      if (room) {
+        const dims: RoomDims = { lengthM: room.lengthM, widthM: room.widthM, areaM2: room.areaM2, areaSqyd: room.areaSqyd, perimeterM: room.perimeterM };
+        qty = p.kind === 'accessory' ? accessoryQuantity(p, dims, room.doors) : productQuantity(p, dims);
+      } else {
+        qty = 1;
+      }
+    }
+    if (room) meta = { areaM2: room.areaM2, areaSqyd: room.areaSqyd, areaUnit: room.areaUnit };
     await assertMinSell(ctx, p.id, unitPrice, input.overrideReason, p.name);
-  } else if (Number.isNaN(unitPrice)) {
-    throw bad('Unit price is required for custom lines');
+  } else {
+    if (!description) throw bad('Description or product/accessory is required');
+    if (Number.isNaN(unitPrice)) throw bad('Unit price is required for custom lines');
+    if (Number.isNaN(qty)) qty = 1;
   }
-  const max = Number((await AppDataSource.query('SELECT COALESCE(MAX(sort_order),0)+1 n FROM rabs_quote_lines WHERE quote_id = ?', [q.id]))[0].n);
-  await R.lines().insert({
-    quoteId: q.id,
+  if (!(qty > 0)) throw bad('Quantity must be greater than 0');
+
+  return {
     roomId: input.roomId || null,
     roomName,
     lineType,
-    productId,
+    productId: prodId,
     description,
-    qty: round2(input.qty),
+    qty: round2(qty),
     unit,
     unitCost,
     unitPrice,
-    lineCost: round2(input.qty * unitCost),
-    lineTotal: round2(input.qty * unitPrice),
-    meta: null as any,
-    sortOrder: max
-  });
+    lineCost: round2(qty * unitCost),
+    lineTotal: round2(qty * unitPrice),
+    meta,
+    sortOrder
+  };
+}
+
+export async function addQuoteLine(ctx: Ctx, id: string, input: QuoteLineInput) {
+  requireCap(ctx, 'quotes');
+  const q = await loadQuote(ctx, id);
+  assertDraft(q);
+  const max = Number((await AppDataSource.query('SELECT COALESCE(MAX(sort_order),0)+1 n FROM rabs_quote_lines WHERE quote_id = ?', [q.id]))[0].n);
+  const draft = await prepareQuoteLine(ctx, q, input, max);
+  await R.lines().insert({ quoteId: q.id, ...draft });
   await applyTotals(ctx, q);
   return getQuote(ctx, q.id);
+}
+
+export async function addQuoteLinesBulk(ctx: Ctx, id: string, items: QuoteLineInput[]) {
+  requireCap(ctx, 'quotes');
+  if (!items.length) throw bad('Add at least one line item');
+  const q = await loadQuote(ctx, id);
+  assertDraft(q);
+  let max = Number((await AppDataSource.query('SELECT COALESCE(MAX(sort_order),0)+1 n FROM rabs_quote_lines WHERE quote_id = ?', [q.id]))[0].n);
+  const drafts: Array<LineDraft & { quoteId: string }> = [];
+  for (const item of items) {
+    const d = await prepareQuoteLine(ctx, q, item, max++);
+    drafts.push({ quoteId: q.id, ...d });
+  }
+  await R.lines().insert(drafts);
+  await applyTotals(ctx, q);
+  await addTimeline(ctx, q.jobId, 'quote', `${drafts.length} line item(s) added to ${q.quoteNumber}`);
+  return getQuote(ctx, q.id);
+}
+
+export async function quickAddQuoteLines(ctx: Ctx, id: string, items: QuoteLineInput[]) {
+  return addQuoteLinesBulk(ctx, id, items);
+}
+
+export async function copyLinesFromQuote(
+  ctx: Ctx,
+  targetQuoteId: string,
+  sourceQuoteId: string,
+  opts: { mode?: 'append' | 'replace'; lineIds?: string[]; includeCustomOnly?: boolean } = {}
+) {
+  requireCap(ctx, 'quotes');
+  const target = await loadQuote(ctx, targetQuoteId);
+  assertDraft(target);
+  const source = await R.quotes().findOne({ where: { id: sourceQuoteId, organizationId: ctx.orgId } });
+  if (!source) throw notFound('Source quotation');
+  const sourceLines = await R.lines().find({ where: { quoteId: source.id }, order: { sortOrder: 'ASC', id: 'ASC' } });
+  let selected = sourceLines;
+  if (opts.lineIds?.length) {
+    const allow = new Set(opts.lineIds.map(String));
+    selected = selected.filter((l) => allow.has(String(l.id)));
+  }
+  if (opts.includeCustomOnly) {
+    selected = selected.filter((l) => l.lineType === 'custom');
+  }
+  if (!selected.length) throw bad('No lines found in the source quotation to copy');
+
+  const sameJob = String(source.jobId) === String(target.jobId);
+  if (opts.mode === 'replace') {
+    await R.lines().delete({ quoteId: target.id });
+  }
+  let max = Number((await AppDataSource.query('SELECT COALESCE(MAX(sort_order),0)+1 n FROM rabs_quote_lines WHERE quote_id = ?', [target.id]))[0].n);
+  const toInsert = selected.map((l) => ({
+    quoteId: target.id,
+    roomId: sameJob ? l.roomId : null,
+    roomName: l.roomName,
+    lineType: l.lineType,
+    productId: l.productId,
+    description: l.description,
+    qty: l.qty,
+    unit: l.unit,
+    unitCost: l.unitCost,
+    unitPrice: l.unitPrice,
+    lineCost: l.lineCost,
+    lineTotal: l.lineTotal,
+    meta: l.meta,
+    sortOrder: max++
+  }));
+  await R.lines().insert(toInsert);
+  await applyTotals(ctx, target);
+  await addTimeline(ctx, target.jobId, 'quote', `Copied ${toInsert.length} line(s) from ${source.quoteNumber} v${source.version}`);
+  return getQuote(ctx, target.id);
+}
+
+export async function listRecentQuotes(ctx: Ctx, opts: { customerId?: string; limit?: number } = {}) {
+  requireCap(ctx, 'quotes', 'view_prices');
+  const limit = Math.min(100, Math.max(1, Number(opts.limit || 25)));
+  const params: unknown[] = [ctx.orgId];
+  let where = 'q.organization_id = ?';
+  if (opts.customerId) {
+    where += ' AND j.rabs_customer_id = ?';
+    params.push(opts.customerId);
+  }
+  params.push(limit);
+  return AppDataSource.query(
+    `SELECT q.id, q.job_id jobId, q.quote_number quoteNumber, q.version, q.status, q.total, q.created_at createdAt,
+            j.job_number jobNumber, c.id customerId, c.name customerName,
+            (SELECT COUNT(*) FROM rabs_quote_lines l WHERE l.quote_id = q.id) lineCount
+       FROM rabs_quotes q
+       JOIN rabs_jobs j ON j.id = q.job_id
+       JOIN rabs_customers c ON c.id = j.rabs_customer_id
+      WHERE ${where}
+      ORDER BY q.id DESC LIMIT ?`,
+    params
+  );
 }
 
 export async function updateQuoteLine(
@@ -401,48 +602,89 @@ export async function deleteQuoteLine(ctx: Ctx, id: string, lineId: string) {
   return getQuote(ctx, q.id);
 }
 
-export async function sendQuote(ctx: Ctx, id: string) {
+export async function sendQuote(
+  ctx: Ctx,
+  id: string,
+  opts: PrintOptions & { sendEmail?: boolean; sendWhatsapp?: boolean } = {}
+) {
   requireCap(ctx, 'quotes');
   const q = await loadQuote(ctx, id);
-  if (q.status === 'sent') return q;
-  assertDraft(q);
+  if (q.status !== 'draft' && q.status !== 'sent') {
+    throw conflict(`A ${q.status} quotation cannot be sent`);
+  }
   const lines = await R.lines().find({ where: { quoteId: q.id } });
   if (!lines.length) throw bad('The quotation has no lines');
-  // Block send if any catalogue line is still below min without an override audit for this session price
-  for (const line of lines) {
-    if (!line.productId) continue;
-    const p = await R.products().findOne({ where: { id: line.productId } });
-    if (!p || p.minSellPrice == null) continue;
-    if (Number(line.unitPrice) >= Number(p.minSellPrice)) continue;
-    const overrides = await AppDataSource.getRepository(RabsPriceAudit).find({
-      where: { organizationId: ctx.orgId, entity: 'quote_line', entityId: line.productId, field: 'min_sell_override' },
-      order: { id: 'DESC' },
-      take: 20
-    });
-    const ok = overrides.some((o) => Number(String(o.newValue || '').split('|')[0]) === Number(line.unitPrice));
-    if (!ok) {
-      throw bad(`${line.description} is below minimum sell (£${Number(p.minSellPrice).toFixed(2)}). Raise the price or record an admin override.`);
+
+  if (q.status === 'draft') {
+    for (const line of lines) {
+      if (!line.productId) continue;
+      const p = await R.products().findOne({ where: { id: line.productId } });
+      if (!p || p.minSellPrice == null) continue;
+      if (Number(line.unitPrice) >= Number(p.minSellPrice)) continue;
+      const overrides = await AppDataSource.getRepository(RabsPriceAudit).find({
+        where: { organizationId: ctx.orgId, entity: 'quote_line', entityId: line.productId, field: 'min_sell_override' },
+        order: { id: 'DESC' },
+        take: 20
+      });
+      const ok = overrides.some((o) => Number(String(o.newValue || '').split('|')[0]) === Number(line.unitPrice));
+      if (!ok) {
+        throw bad(`${line.description} is below minimum sell (£${Number(p.minSellPrice).toFixed(2)}). Raise the price or record an admin override.`);
+      }
     }
+    await R.quotes().update({ id: q.id }, { status: 'sent', sentAt: new Date() });
+    await addTimeline(ctx, q.jobId, 'quote', `Quotation ${q.quoteNumber} v${q.version} sent to customer (£${q.total.toFixed(2)})`);
+    await recomputeJob(ctx, q.jobId);
   }
-  await R.quotes().update({ id: q.id }, { status: 'sent', sentAt: new Date() });
-  await addTimeline(ctx, q.jobId, 'quote', `Quotation ${q.quoteNumber} v${q.version} sent to customer (£${q.total.toFixed(2)})`);
-  await recomputeJob(ctx, q.jobId);
+
+  let mailRes: { sent: boolean; reason?: string; messageId?: string } = { sent: false, reason: 'Skipped by request' };
+  let waRes: { sent: boolean; configured: boolean; reason?: string; messageId?: string } = { sent: false, configured: false, reason: 'Skipped by request' };
 
   const job = await R.jobs().findOne({ where: { id: q.jobId } });
   if (job) {
     const customer = await AppDataSource.getRepository(RabsCustomer).findOne({ where: { id: job.rabsCustomerId as any } });
-    const mail = await notifyEmail({
-      to: customer?.email,
-      subject: `Your quotation ${q.quoteNumber}`,
-      html: `<p>Hi ${customer?.name || 'there'},</p><p>Your quotation <strong>${q.quoteNumber}</strong> for <strong>£${Number(q.total).toFixed(2)}</strong> is ready.</p><p>Please reply or use the customer portal to review it.</p>`,
-      text: `Your quotation ${q.quoteNumber} for £${Number(q.total).toFixed(2)} is ready.`
-    });
-    if (mail.sent) await addTimeline(ctx, q.jobId, 'quote', `Quote email sent to ${customer?.email}`);
-    else if (mail.reason && !mail.reason.includes('SMTP not configured') && !mail.reason.includes('No email')) {
-      await addTimeline(ctx, q.jobId, 'quote', `Quote email not sent: ${mail.reason}`);
+    const settings = await getSettings(ctx.orgId);
+    const lh = resolveLetterhead(settings);
+
+    if (opts.sendEmail !== false) {
+      let pdfAttachment: Array<{ filename: string; content: Buffer; contentType: string }> | undefined;
+      try {
+        const pdf = await buildQuotePdfBuffer(ctx.orgId, q.id, {
+          hideMeasurements: opts.hideMeasurements,
+          hideCustomerDetails: opts.hideCustomerDetails
+        });
+        pdfAttachment = [{ filename: pdf.filename, content: pdf.buffer, contentType: 'application/pdf' }];
+      } catch (pdfErr: any) {
+        console.warn('[sendQuote] PDF generation failed:', pdfErr?.message || pdfErr);
+      }
+
+      mailRes = await notifyEmail({
+        to: customer?.email,
+        subject: `Your quotation ${q.quoteNumber} — ${lh.businessName || 'RABS'}`,
+        html: `<p>Hi ${customer?.name || 'there'},</p><p>Please find attached your quotation <strong>${q.quoteNumber}</strong> for <strong>£${Number(q.total).toFixed(2)}</strong>${q.validUntil ? ` (valid until ${q.validUntil})` : ''}.</p><p>Please reply or sign in to the customer portal to review and accept.</p>`,
+        text: `Your quotation ${q.quoteNumber} for £${Number(q.total).toFixed(2)} is attached.`,
+        attachments: pdfAttachment
+      });
+      if (mailRes.sent) await addTimeline(ctx, q.jobId, 'quote', `Quote PDF email sent to ${customer?.email}`);
+      else if (mailRes.reason && !mailRes.reason.includes('SMTP not configured') && !mailRes.reason.includes('No email')) {
+        await addTimeline(ctx, q.jobId, 'quote', `Quote email not sent: ${mailRes.reason}`);
+      }
+    }
+
+    if (opts.sendWhatsapp !== false && customer?.phone) {
+      const tpl = whatsappTemplates.quoteSent({
+        customerName: customer.name,
+        quoteNumber: q.quoteNumber,
+        total: Number(q.total),
+        validUntil: q.validUntil,
+        businessName: lh.businessName || undefined
+      });
+      waRes = await notifyWhatsApp({ to: customer.phone, ...tpl });
+      if (waRes.sent) await addTimeline(ctx, q.jobId, 'notification', `Quote sent via WhatsApp to ${customer.phone}`);
     }
   }
-  return R.quotes().findOneOrFail({ where: { id: q.id } });
+
+  const fresh = await R.quotes().findOneOrFail({ where: { id: q.id } });
+  return { ...fresh, notifications: { email: mailRes, whatsapp: waRes } };
 }
 
 /** REVISE: copy an existing (sent/declined) quote into a new draft version. */
@@ -456,7 +698,9 @@ export async function reviseQuote(ctx: Ctx, id: string) {
   const [latest] = await R.quotes().find({ where: { jobId: q.jobId, quoteNumber: q.quoteNumber }, order: { version: 'DESC' }, take: 1 });
   await R.quotes().update({ jobId: q.jobId, status: In(['sent', 'draft']) }, { status: 'superseded' });
   const { id: _id, createdAt: _c, updatedAt: _u, ...rest } = q;
-  const nq = await R.quotes().save(R.quotes().create({ ...rest, version: latest.version + 1, status: 'draft', sentAt: null, acceptedAt: null, acceptedByName: null, createdBy: ctx.userId }));
+  const nq = await R.quotes().save(
+    R.quotes().create({ ...rest, version: latest.version + 1, status: 'draft', sentAt: null, acceptedAt: null, acceptedByName: null, createdBy: ctx.userId })
+  );
   const lines = await R.lines().find({ where: { quoteId: q.id } });
   await writeLines(nq.id, lines.map(({ id: _i, quoteId: _q, ...l }) => l));
   await applyTotals(ctx, nq);
@@ -483,11 +727,41 @@ export async function acceptQuote(ctx: Ctx, id: string, opts: { acceptedByName?:
   if (q.status !== 'accepted') {
     if (!['draft', 'sent'].includes(q.status)) throw conflict(`A ${q.status} quotation cannot be accepted`);
     if (q.total <= 0) throw bad('The quotation total must be more than £0');
-    const customer = (await AppDataSource.query('SELECT name FROM rabs_customers WHERE id = ?', [job.rabsCustomerId]))[0];
-    await R.quotes().update({ id: q.id }, { status: 'accepted', acceptedAt: new Date(), acceptedByName: opts.acceptedByName?.trim() || customer?.name || null, sentAt: q.sentAt ?? new Date() });
+    const customer = (await AppDataSource.query('SELECT name, phone FROM rabs_customers WHERE id = ?', [job.rabsCustomerId]))[0];
+    await R.quotes().update(
+      { id: q.id },
+      { status: 'accepted', acceptedAt: new Date(), acceptedByName: opts.acceptedByName?.trim() || customer?.name || null, sentAt: q.sentAt ?? new Date() }
+    );
     await R.quotes().update({ jobId: q.jobId, id: Not(q.id), status: In(['draft', 'sent']) }, { status: 'superseded' });
-    await R.jobs().update({ id: job.id }, { acceptedQuoteId: q.id, depositRequired: q.depositRequired, totalAmount: q.total });
+
+    const depRule = effectiveDepositRule(ctx.settings, job, q);
+    const depAmount = depositRequired(q.total, depRule);
+    await R.jobs().update(
+      { id: job.id },
+      {
+        acceptedQuoteId: q.id,
+        depositRequired: depAmount,
+        depositMode: depRule.depositMode,
+        depositPercent: depRule.depositPercent,
+        depositFixedAmount: depRule.depositFixedAmount,
+        totalAmount: q.total,
+        ...(job.shippingMethod === null && Number(job.shippingCost || 0) === 0 ? { shippingCost: Number(q.deliveryCharge || 0) } : {})
+      }
+    );
     await addTimeline(ctx, job.id, 'accepted', `Quotation ${q.quoteNumber} v${q.version} accepted — £${q.total.toFixed(2)} inc VAT`);
+
+    if (customer?.phone) {
+      const lh = resolveLetterhead(ctx.settings);
+      const tpl = whatsappTemplates.quoteAccepted({
+        customerName: customer.name || 'Customer',
+        quoteNumber: q.quoteNumber,
+        jobNumber: job.jobNumber,
+        depositRequired: depAmount,
+        businessName: lh.businessName || undefined
+      });
+      const wa = await notifyWhatsApp({ to: customer.phone, ...tpl });
+      if (wa.sent) await addTimeline(ctx, job.id, 'notification', `Quote acceptance WhatsApp sent to ${customer.phone}`);
+    }
   }
   if (opts.convert) return convertToJob(ctx, job.id);
   return recomputeJob(ctx, job.id);
@@ -502,16 +776,17 @@ export async function convertToJob(ctx: Ctx, jobId: string) {
   const lines = await R.lines().find({ where: { quoteId: job.acceptedQuoteId } });
   const productIds = [...new Set(lines.filter((l) => l.productId).map((l) => l.productId!))];
   const products = productIds.length ? await R.products().find({ where: { id: In(productIds) } }) : [];
-  // Furniture assembly is done by the delivery crew, so only flooring needs a fitting visit.
   const hasFlooring = products.some((p) => p.kind === 'flooring');
   const hasFurniture = products.some((p) => p.kind === 'furniture');
   const q = await R.quotes().findOneOrFail({ where: { id: job.acceptedQuoteId } });
+  const needsDelivery = hasFurniture || q.deliveryCharge > 0 || job.requiresDelivery;
   await R.jobs().update(
     { id: job.id },
     {
       convertedAt: new Date(),
       requiresFitting: hasFlooring || (!hasFurniture && job.requiresFitting),
-      requiresDelivery: hasFurniture || q.deliveryCharge > 0 || job.requiresDelivery
+      requiresDelivery: needsDelivery,
+      ...(needsDelivery && job.shippingStatus === 'not_required' ? { shippingStatus: 'pending' } : {})
     }
   );
   const rooms = new Set(lines.map((l) => l.roomName).filter(Boolean)).size;

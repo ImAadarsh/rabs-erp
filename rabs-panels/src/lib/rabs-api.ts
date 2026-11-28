@@ -31,6 +31,11 @@ export const rabs = {
     const { data } = await axios.delete(`${BASE}${path}`, { headers: headers(), ...(body ? { data: body } : {}) });
     return data;
   },
+  /** Fetch a binary file (PDF) with the staff token and return it as a Blob. */
+  async blob(path: string, params?: Record<string, unknown>): Promise<Blob> {
+    const { data } = await axios.get(`${BASE}${path}`, { headers: headers(), params, responseType: 'blob' });
+    return data as Blob;
+  },
   async upload<T = any>(path: string, files: File[], fields?: Record<string, string>): Promise<T> {
     const fd = new FormData();
     files.forEach((f) => fd.append('files', f));
@@ -88,6 +93,23 @@ export function addDays(day: string, n: number) {
 
 export const UNIT_LABEL: Record<string, string> = { m2: 'm²', sqyd: 'sq yd', linear_m: 'm', item: 'item', pack: 'pack', roll: 'roll' };
 
+export type AreaUnit = 'm2' | 'sqyd';
+export type SlotDef = { key: string; label: string; startTime: string; endTime: string };
+const SQYD_PER_M2 = 1.19599;
+export const areaUnitLabel = (u: AreaUnit) => (u === 'sqyd' ? 'sq yd' : 'm²');
+export const unitOf = (u: unknown, fallback: unknown = 'm2'): AreaUnit => (u === 'sqyd' || (u !== 'm2' && fallback === 'sqyd') ? 'sqyd' : 'm2');
+
+/** One area in the preferred unit, e.g. "18.4 m²" or "22 sq yd" (derives the other unit if the API only sent m²). */
+export function areaText(m2: number | null | undefined, sqyd: number | null | undefined, unit: AreaUnit = 'm2') {
+  const v = unit === 'sqyd' ? (sqyd ?? (m2 !== null && m2 !== undefined ? m2 * SQYD_PER_M2 : null)) : (m2 ?? (sqyd !== null && sqyd !== undefined ? sqyd / SQYD_PER_M2 : null));
+  return v === null || v === undefined ? '—' : `${num(v)} ${areaUnitLabel(unit)}`;
+}
+
+/** Preferred unit first, other unit second: "22 sq yd · 18.4 m²". */
+export function areaBoth(m2: number | null | undefined, sqyd: number | null | undefined, unit: AreaUnit = 'm2') {
+  return `${areaText(m2, sqyd, unit)} · ${areaText(m2, sqyd, unit === 'sqyd' ? 'm2' : 'sqyd')}`;
+}
+
 export type Status = { code: string; label: string; color: string; textColor: string; nextActionLabel?: string | null; isActive?: boolean; stage?: string };
 
 export type RabsMeta = {
@@ -113,7 +135,13 @@ export type RabsMeta = {
     quoteTerms: string | null;
     companyDetails: Record<string, string> | null;
     autoCloseWhenPaid: boolean;
+    defaultAreaUnit?: AreaUnit;
+    printDefaults?: { hideMeasurements: boolean; hideCustomerDetails: boolean };
+    letterhead?: Record<string, any> | null;
+    appointmentSlots?: { appointmentSlots?: SlotDef[]; fittingSlots?: SlotDef[]; allowCustomerSlotChoice?: boolean } | null;
+    shippingOptions?: Array<{ code: string; label: string; cost: number; description?: string }>;
   };
+  roomCategories?: Array<{ id: string; name: string; sortOrder: number; isActive: boolean }>;
   storage: 's3' | 'local';
   today: string;
 };

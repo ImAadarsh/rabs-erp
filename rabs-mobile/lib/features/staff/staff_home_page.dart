@@ -4,7 +4,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api_client.dart';
 import '../../core/auth_state.dart';
+import '../../core/status_colors.dart';
 import '../../core/theme.dart';
+import '../../shared/responsive.dart';
 import '../../shared/widgets.dart';
 
 class StaffHomePage extends ConsumerStatefulWidget {
@@ -81,8 +83,8 @@ class _StaffHomePageState extends ConsumerState<StaffHomePage> {
     return SafeArea(
       child: RefreshIndicator(
         onRefresh: _load,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+        child: PageBody(
+          maxWidth: 1100,
           children: [
             BrandHeader(
               subtitle: 'Hi ${nz(user?.displayName, 'team')} — here is today\'s pipeline',
@@ -135,8 +137,7 @@ class _StaffHomePageState extends ConsumerState<StaffHomePage> {
                           joinClean([(j as Map)['jobNumber'], j['customerName']]),
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
-                        subtitle: Text(humanStatus(j['statusLabel'] ?? j['status'])),
-                        trailing: const Icon(Icons.chevron_right, color: RabsTheme.brand),
+                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [StatusChip.fromJob(j), const SizedBox(width: 2), const Icon(Icons.chevron_right, color: RabsTheme.brand)]),
                         onTap: () => context.push('/staff/jobs/${j['id']}'),
                       ),
                   ],
@@ -196,8 +197,7 @@ class _StaffHomePageState extends ConsumerState<StaffHomePage> {
                             joinClean([(j as Map)['jobNumber'], j['customerName']]),
                             style: const TextStyle(fontWeight: FontWeight.w800),
                           ),
-                          subtitle: Text(humanStatus(j['statusLabel'] ?? j['status'])),
-                          trailing: const Icon(Icons.chevron_right, color: RabsTheme.brand),
+                          trailing: Row(mainAxisSize: MainAxisSize.min, children: [StatusChip.fromJob(j), const SizedBox(width: 2), const Icon(Icons.chevron_right, color: RabsTheme.brand)]),
                           onTap: () => context.push('/staff/jobs/${j['id']}'),
                         ),
                     ],
@@ -215,6 +215,8 @@ class _StaffHomePageState extends ConsumerState<StaffHomePage> {
                         ListTile(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
+                          minVerticalPadding: 10,
+                          leading: Container(width: 14, height: 14, decoration: BoxDecoration(shape: BoxShape.circle, color: StatusColors.of('${p['status'] ?? p['code'] ?? p['label']}', apiHex: p['color']?.toString()))),
                           title: Text(humanStatus(p['label'] ?? p['status'])),
                           trailing: Container(
                             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -248,7 +250,7 @@ class _Stat extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 168,
+      width: MediaQuery.sizeOf(context).width >= 720 ? 220 : 168,
       child: Card(
         child: InkWell(
           onTap: onTap,

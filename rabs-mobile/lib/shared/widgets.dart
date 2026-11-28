@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/status_colors.dart';
 import '../core/theme.dart';
 import 'display.dart';
 
@@ -31,10 +32,11 @@ class BrandLogo extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Image.asset(
-      compact ? RabsBrand.logoCompact : RabsBrand.logo,
+      RabsBrand.badge,
       height: height,
+      width: height,
       fit: BoxFit.contain,
-      errorBuilder: (_, __, ___) => Text(
+      errorBuilder: (_, _, _) => Text(
         RabsBrand.shortName,
         style: TextStyle(fontWeight: FontWeight.w900, fontSize: height * 0.55, color: RabsTheme.brandDark),
       ),
@@ -63,7 +65,7 @@ class BrandHeader extends StatelessWidget {
             ],
           ),
         ),
-        if (trailing != null) trailing!,
+        ?trailing,
       ],
     );
   }
@@ -110,19 +112,58 @@ class GuideBanner extends StatelessWidget {
 }
 
 class StatusChip extends StatelessWidget {
-  const StatusChip({super.key, required this.label, this.colorHex, this.textHex});
+  const StatusChip({super.key, required this.label, this.colorHex, this.textHex, this.code, this.dense = false});
+
+  /// Build from an API status map `{code,label,color,textColor}`.
+  factory StatusChip.fromStatus(Map? status, {Key? key, String? fallbackLabel, bool dense = false}) => StatusChip(
+        key: key,
+        label: nz(status?['label'] ?? status?['code'] ?? fallbackLabel, 'In progress'),
+        code: status?['code']?.toString(),
+        colorHex: status?['color']?.toString(),
+        textHex: status?['textColor']?.toString(),
+        dense: dense,
+      );
+
+  /// Build from a job list row `{status, statusLabel, statusColor, statusTextColor}`.
+  factory StatusChip.fromJob(Map? j, {Key? key, bool dense = true}) {
+    final st = j?['status'];
+    final code = st is Map ? st['code']?.toString() : st?.toString();
+    return StatusChip(
+      key: key,
+      label: nz(j?['statusLabel'] ?? (st is Map ? st['label'] : null) ?? humanStatus(code), 'In progress'),
+      code: code,
+      colorHex: (j?['statusColor'] ?? (st is Map ? st['color'] : null))?.toString(),
+      textHex: (j?['statusTextColor'] ?? (st is Map ? st['textColor'] : null))?.toString(),
+      dense: dense,
+    );
+  }
+
   final String label;
   final String? colorHex;
   final String? textHex;
 
+  /// Status code (e.g. DEPOSIT_PENDING) — resolves to a unique, de-duplicated colour.
+  final String? code;
+  final bool dense;
+
   @override
   Widget build(BuildContext context) {
-    final bg = RabsTheme.statusColor(colorHex);
-    final fg = RabsTheme.statusColor(textHex, fallback: Colors.white);
+    final Color bg;
+    final Color fg;
+    if (code != null && code!.isNotEmpty) {
+      bg = StatusColors.of(code, apiHex: colorHex);
+      fg = StatusColors.textOn(bg, code: code, apiTextHex: textHex);
+    } else if (colorHex != null && colorHex!.isNotEmpty) {
+      bg = RabsTheme.statusColor(colorHex);
+      fg = textHex != null ? RabsTheme.statusColor(textHex, fallback: Colors.white) : StatusColors.textOn(bg);
+    } else {
+      bg = RabsTheme.brand;
+      fg = Colors.white;
+    }
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: EdgeInsets.symmetric(horizontal: dense ? 8 : 10, vertical: dense ? 3 : 5),
       decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999)),
-      child: Text(humanStatus(label), style: TextStyle(color: fg, fontWeight: FontWeight.w800, fontSize: 12)),
+      child: Text(humanStatus(label), style: TextStyle(color: fg, fontWeight: FontWeight.w800, fontSize: dense ? 11 : 12)),
     );
   }
 }
@@ -188,7 +229,7 @@ class NextActionButton extends StatelessWidget {
           onPressed: busy ? null : onPressed,
           style: FilledButton.styleFrom(
             backgroundColor: RabsTheme.brandDark,
-            minimumSize: const Size.fromHeight(58),
+            minimumSize: const Size(64, 58),
           ),
           child: busy
               ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))

@@ -89,13 +89,15 @@ export function Card({ title, actions, children, className, pad = true }: { titl
   );
 }
 
-export function Field({ label, hint, error, children, className }: { label: string; hint?: string; error?: string; children: ReactNode; className?: string }) {
+export function Field({ label, hint, error, children, className, group }: { label: string; hint?: string; error?: string; children: ReactNode; className?: string; group?: boolean }) {
+  // `group` is for fields made of several buttons: a <label> wrapper would forward clicks to the first button.
+  const Wrap = (group ? 'div' : 'label') as 'label';
   return (
-    <label className={clsx('block', className)}>
+    <Wrap className={clsx('block min-w-0', className)} {...(group ? { role: 'group', 'aria-label': label } : {})}>
       <span className="block text-sm font-semibold text-foreground mb-1.5">{label}</span>
       {children}
       {error ? <span className="block text-xs text-red-600 mt-1">{error}</span> : hint ? <span className="block text-xs text-muted-foreground mt-1">{hint}</span> : null}
-    </label>
+    </Wrap>
   );
 }
 
@@ -165,13 +167,15 @@ export function ProgressBar({ steps, index, closed }: { steps: Array<{ key: stri
   );
 }
 
-export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: Array<{ key: T; label: string }>; value: T; onChange: (v: T) => void }) {
+export function Tabs<T extends string>({ tabs, value, onChange, wrap }: { tabs: Array<{ key: T; label: string }>; value: T; onChange: (v: T) => void; wrap?: boolean }) {
   return (
-    <div className="flex gap-1 overflow-x-auto rounded-xl bg-muted p-1">
+    <div className={clsx('flex gap-1 rounded-xl bg-muted p-1', wrap ? 'flex-wrap' : 'overflow-x-auto')} role="tablist">
       {tabs.map((t) => (
         <button
           key={t.key}
           type="button"
+          role="tab"
+          aria-selected={value === t.key}
           onClick={() => onChange(t.key)}
           className={clsx('px-3.5 h-9 rounded-lg text-sm font-semibold whitespace-nowrap transition', value === t.key ? 'bg-background shadow text-foreground' : 'text-muted-foreground hover:text-foreground')}
         >

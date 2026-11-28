@@ -15,7 +15,7 @@ export const storageDriver: 'local' | 's3' =
       : 'local';
 
 export const uploadsRoot = path.resolve(process.cwd(), env.UPLOADS_DIR);
-const localUrlPrefix = `${env.PUBLIC_API_URL}/uploads/`;
+const localUrlPrefix = `${env.PUBLIC_API_URL.replace(/\/$/, '')}/uploads/`;
 
 function safeKey(key: string): string {
   const normalized = path.posix.normalize(key.replace(/\\/g, '/').replace(/^\/+/, ''));
@@ -90,15 +90,24 @@ function mimeExtension(mime: string, originalName: string): string {
   if (fromName) return fromName.toLowerCase();
   const map: Record<string, string> = {
     'image/jpeg': '.jpg',
+    'image/jpg': '.jpg',
     'image/pjpeg': '.jpg',
     'image/png': '.png',
     'image/gif': '.gif',
     'image/webp': '.webp',
+    'image/heic': '.heic',
+    'image/heif': '.heif',
+    'image/heic-sequence': '.heic',
+    'image/heif-sequence': '.heif',
+    'image/avif': '.avif',
+    'image/bmp': '.bmp',
+    'image/tiff': '.tiff',
+    'application/pdf': '.pdf',
     'video/mp4': '.mp4',
     'video/quicktime': '.mov',
     'video/webm': '.webm'
   };
-  return map[mime] || '';
+  return map[mime.toLowerCase()] || '';
 }
 
 export async function uploadFile(options: UploadFileOptions): Promise<UploadResult> {
@@ -107,7 +116,7 @@ export async function uploadFile(options: UploadFileOptions): Promise<UploadResu
     folder = 'uploads',
     fileName,
     allowedMimeTypes,
-    maxSizeInMB = 10
+    maxSizeInMB = 50
   } = options;
 
   const maxSizeInBytes = maxSizeInMB * 1024 * 1024;
@@ -119,7 +128,7 @@ export async function uploadFile(options: UploadFileOptions): Promise<UploadResu
     throw new Error(`File type ${file.mimetype} is not allowed. Allowed types: ${allowedMimeTypes.join(', ')}`);
   }
 
-  const fileExtension = path.extname(file.originalname);
+  const fileExtension = mimeExtension(file.mimetype, file.originalname);
   const uniqueFileName = fileName
     ? `${fileName}${fileExtension}`
     : `${uuidv4()}${fileExtension}`;

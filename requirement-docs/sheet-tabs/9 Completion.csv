@@ -1,0 +1,7 @@
+Section,Feature,Detail,Fields and data,Rules,Source
+9 Completion,Fitter checklist,The fitter or driver completes a checklist.,Checklist items,"This is the completion step, not a new job.",Screenshot flow
+9 Completion,Step photos,Staff upload the required step and completion photos before the room or the job can be marked complete.,"Photos by stage, per room or area",An authorised override is the only way past a missing required photo.,Addendum section 5
+9 Completion,Before and after,"The fitter opens the same job on the phone, takes before and after photos, and the customer signs.","Before photos, after photos",Photos stay attached to this job number.,Screenshot example journey
+9 Completion,Customer signature,Final completion captures the customer's acknowledgement.,"Customer name, signature, date and time, optional comments","The job cannot close its work side without this, unless an authorised override exists.",Addendum section 5
+9 Completion,Status colours,Fitting Complete and Delivery Complete are green.,Status,Issue or snag is red.,Screenshot status bar
+9 Completion,Next action,"When the work is completed, the button is NEXT: COLLECT BALANCE.",Button,Completion does not itself mean the job is paid.,Screenshot next-action table

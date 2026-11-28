@@ -113,6 +113,16 @@ export const env = {
   SMS_PROVIDER_FROM: process.env.SMS_PROVIDER_FROM ?? '',
   SMS_PROVIDER_URL: process.env.SMS_PROVIDER_URL ?? '',
 
+  // WhatsApp Business Cloud API or Twilio WhatsApp (optional, env-gated)
+  WHATSAPP_PROVIDER: (process.env.WHATSAPP_PROVIDER ?? 'auto').toLowerCase(),
+  WHATSAPP_TOKEN: process.env.WHATSAPP_TOKEN ?? '',
+  WHATSAPP_PHONE_NUMBER_ID: process.env.WHATSAPP_PHONE_NUMBER_ID ?? '',
+  WHATSAPP_API_VERSION: process.env.WHATSAPP_API_VERSION ?? 'v21.0',
+  WHATSAPP_TWILIO_ACCOUNT_SID: process.env.WHATSAPP_TWILIO_ACCOUNT_SID ?? '',
+  WHATSAPP_TWILIO_AUTH_TOKEN: process.env.WHATSAPP_TWILIO_AUTH_TOKEN ?? '',
+  WHATSAPP_TWILIO_FROM: process.env.WHATSAPP_TWILIO_FROM ?? '',
+  WHATSAPP_DEFAULT_COUNTRY_CODE: process.env.WHATSAPP_DEFAULT_COUNTRY_CODE ?? '44',
+
   // Firebase Cloud Messaging (optional push)
   FCM_SERVER_KEY: process.env.FCM_SERVER_KEY ?? ''
 };

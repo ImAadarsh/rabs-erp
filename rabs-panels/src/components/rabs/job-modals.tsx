@@ -34,6 +34,8 @@ export function AppointmentModal({ open, onClose, job, onDone }: Base) {
   const [purpose, setPurpose] = useState('measure');
   const [staff, setStaff] = useState('');
   const [notes, setNotes] = useState('');
+  const [slot, setSlot] = useState('');
+  const apptSlots = meta?.settings?.appointmentSlots?.appointmentSlots || [];
   const { busy, run } = useSubmit(onDone, onClose);
   const staffList = (meta?.staff || []).filter((u) => u.status === 'active' && u.roles.some((r) => ['SURVEYOR', 'SALES_REP', 'ADMIN', 'OFFICE', 'SUPER_ADMIN'].includes(r)));
   return (
@@ -46,7 +48,7 @@ export function AppointmentModal({ open, onClose, job, onDone }: Base) {
           loading={busy}
           onClick={() =>
             run(
-              () => rabs.post(`/jobs/${job.id}/appointments`, { scheduledAt: new Date(`${date}T${time}`).toISOString(), purpose, staffUserId: staff || null, notes: notes || null }),
+              () => rabs.post(`/jobs/${job.id}/appointments`, { scheduledAt: new Date(`${date}T${time}`).toISOString(), purpose, ...(slot ? { slot } : {}), staffUserId: staff || null, notes: notes || null }),
               'Appointment booked'
             )
           }
@@ -63,6 +65,25 @@ export function AppointmentModal({ open, onClose, job, onDone }: Base) {
           <input type="time" step={900} className={inputCls} value={time} onChange={(e) => setTime(e.target.value)} />
         </Field>
       </div>
+      {apptSlots.length > 0 && (
+        <Field label="Time slot" group>
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+            {apptSlots.map((s) => (
+              <button
+                key={s.key}
+                type="button"
+                onClick={() => (setSlot(s.key), setTime(s.startTime))}
+                className={`min-h-11 px-1 rounded-xl border text-sm font-semibold ${slot === s.key ? 'bg-brand text-white border-brand' : 'border-border'}`}
+              >
+                {s.label}
+                <span className="block text-[10px] font-normal opacity-80">
+                  {s.startTime}–{s.endTime}
+                </span>
+              </button>
+            ))}
+          </div>
+        </Field>
+      )}
       <Field label="Purpose">
         <select className={inputCls} value={purpose} onChange={(e) => setPurpose(e.target.value)}>
           {meta?.appointmentPurposes.map((p) => (
@@ -131,7 +152,7 @@ export function PaymentModal({ open, onClose, job, onDone, agg, mode }: Base & {
       <Field label="Amount (£)">
         <input className={`${inputCls} text-xl font-bold`} inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^\d.]/g, ''))} />
       </Field>
-      <Field label="Method">
+      <Field label="Method" group>
         <div className="grid grid-cols-3 gap-2">
           {[
             ['card', 'Card'],
@@ -158,7 +179,9 @@ export function PaymentModal({ open, onClose, job, onDone, agg, mode }: Base & {
 export function BookingModal({ open, onClose, job, onDone, type, existing }: Base & { type: 'fitting' | 'delivery'; existing?: any }) {
   const { meta } = useRabs();
   const [date, setDate] = useState(existing?.scheduledDate?.slice(0, 10) || addDays(isoDay(), 2));
-  const [slot, setSlot] = useState(existing?.slot || 'AM');
+  const configured = meta?.settings?.appointmentSlots?.fittingSlots;
+  const slotChoices: Array<{ label: string; startTime?: string; endTime?: string }> = configured?.length ? configured : ['AM', 'PM', 'All day', 'Evening'].map((label) => ({ label }));
+  const [slot, setSlot] = useState(existing?.slot || slotChoices[0].label);
   const [staff, setStaff] = useState(existing?.staffUserId || '');
   const [instructions, setInstructions] = useState(existing?.instructions || '');
   const { busy, run } = useSubmit(onDone, onClose);
@@ -174,7 +197,7 @@ export function BookingModal({ open, onClose, job, onDone, type, existing }: Bas
       onClose={onClose}
       title={`${existing ? 'Reschedule' : 'Book'} ${type}`}
       footer={
-        <Btn loading={busy} onClick={() => run(() => rabs.post(`/jobs/${job.id}/bookings`, { type, scheduledDate: date, slot, staffUserId: staff || null, instructions: instructions || null }), `${type === 'fitting' ? 'Fitting' : 'Delivery'} booked`)}>
+        <Btn loading={busy} onClick={() => run(() => rabs.post(`/jobs/${job.id}/bookings`, { type, scheduledDate: date, slot, ...(slotChoices.find((c) => c.label === slot)?.startTime ? { startTime: slotChoices.find((c) => c.label === slot)?.startTime } : {}), staffUserId: staff || null, instructions: instructions || null }), `${type === 'fitting' ? 'Fitting' : 'Delivery'} booked`)}>
           {existing ? 'Save new date' : `Book ${type}`}
         </Btn>
       }
@@ -182,11 +205,12 @@ export function BookingModal({ open, onClose, job, onDone, type, existing }: Bas
       <Field label="Date">
         <input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
       </Field>
-      <Field label="Slot">
-        <div className="grid grid-cols-4 gap-2">
-          {['AM', 'PM', 'All day', 'Evening'].map((s) => (
-            <button key={s} type="button" onClick={() => setSlot(s)} className={`h-11 rounded-xl border text-sm font-semibold ${slot === s ? 'bg-brand text-white border-brand' : 'border-border'}`}>
-              {s}
+      <Field label="Slot" group>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {slotChoices.map((s) => (
+            <button key={s.label} type="button" onClick={() => setSlot(s.label)} className={`min-h-11 px-1 rounded-xl border text-sm font-semibold ${slot === s.label ? 'bg-brand text-white border-brand' : 'border-border'}`}>
+              {s.label}
+              {s.startTime && <span className="block text-[10px] font-normal opacity-80">{s.startTime}–{s.endTime}</span>}
             </button>
           ))}
         </div>

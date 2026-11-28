@@ -7,17 +7,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ArrowLeft, Camera, Check, ImagePlus, MapPin, Phone, Play, AlertTriangle, CheckCircle2, Hammer, Truck } from 'lucide-react';
 import clsx from 'clsx';
-import { useRabs } from '@/components/rabs/shell';
+import { useAreaUnit, useRabs } from '@/components/rabs/shell';
 import { Btn, Card, Field, Spinner, inputCls, textareaCls } from '@/components/rabs/ui';
 import { IssueModal } from '@/components/rabs/job-modals';
 import { SignaturePad, type SignaturePadHandle } from '@/components/rabs/signature-pad';
 import { Thumbs } from '@/components/rabs/thumbs';
-import { rabs, errMsg, fmtDate, num, UNIT_LABEL } from '@/lib/rabs-api';
+import { rabs, errMsg, fmtDate, num, areaText, UNIT_LABEL } from '@/lib/rabs-api';
 
 export default function WorkPage() {
   const { id, bookingId } = useParams<{ id: string; bookingId: string }>();
   const router = useRouter();
   const { can } = useRabs();
+  const areaUnit = useAreaUnit();
   const [agg, setAgg] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [checklist, setChecklist] = useState<Array<{ label: string; done: boolean }>>([]);
@@ -166,7 +167,7 @@ export default function WorkPage() {
             <div key={r.id} className="rounded-xl border border-border p-3">
               <div className="flex justify-between gap-2">
                 <div className="font-bold">{r.name}</div>
-                {r.areaM2 > 0 && <div className="text-sm font-semibold">{num(r.areaM2)} m²</div>}
+                {r.areaM2 > 0 && <div className="text-sm font-semibold">{areaText(r.areaM2, r.areaSqyd, areaUnit)}</div>}
               </div>
               <div className="text-sm text-muted-foreground">
                 {r.areaM2 > 0 ? `${num(r.lengthM)} × ${num(r.widthM)} m` : ''}

@@ -1,0 +1,13 @@
+Section,Feature,Detail,Fields and data,Rules,Source
+4 Quotation,Quotation is built from the measurement,Press CREATE QUOTATION. Staff must not type the rooms again. Every measured room appears on its own.,"Room measurements, area, selected product","If rooms are already measured, the quotation already contains those rooms.",Screenshot quotation page
+4 Quotation,Room subtotal,Each room has its own subtotal.,Room line subtotal,Accessories sit against the correct room.,Screenshot quotation page
+4 Quotation,Labour and fitting price,Labour and fitting are calculated from Admin price rules.,Admin price rules,Staff do not type the labour price by hand unless a permitted adjustment exists.,Screenshot quotation page
+4 Quotation,Whole job figures,"The page calculates the whole-job subtotal, discount, VAT and delivery where they apply.","Subtotal, discount, VAT, delivery",VAT and document settings are configurable by Admin.,Screenshot + admin
+4 Quotation,Money summary,"Show total price, deposit required and balance due.","Total, deposit required, balance due",Deposit rules are configurable.,Screenshot quotation page
+4 Quotation,Cost and margin,Internal cost and margin are visible only to authorised users.,"Cost, margin","Super Admin only, because margin uses actual supplier cost. Admin and User must not see it.",Screenshot + addendum section 6 and 10
+4 Quotation,Quotation buttons,"Three actions, no extra navigation.","SAVE DRAFT, SEND QUOTE, ACCEPT / CREATE JOB",Draft and sent are different statuses.,Screenshot quotation page
+4 Quotation,Status colours,Draft is light grey. Sent is amber.,"Quotation Draft, Quotation Sent",Central colour list.,Screenshot status bar
+4 Quotation,Minimum selling price,Super Admin sets the minimum selling threshold.,Minimum allowed selling price on each line,"If a line is below the threshold, block save and send, unless Super Admin explicitly overrides it. Log the user, old price, new price, time and reason.",Addendum section 6
+4 Quotation,Add a searched product to the quote,A product found in search can be added straight onto the quotation.,"Product, variant, approved selling price, minimum price, stock",No retyping of the product. No supplier cost on screen for Admin or User.,Addendum section 7
+4 Quotation,Price audit,Price changes keep an audit trail.,"Old price, new price, user, time","An accepted quotation keeps the commercial values it had when it was accepted, even if prices change later.",Screenshot admin
+4 Quotation,Next action,The stage button is NEXT: ACCEPT AND CREATE JOB.,Button,Acceptance is the door into the job.,Screenshot next-action table

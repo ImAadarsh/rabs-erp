@@ -1,16 +1,18 @@
 import { In } from 'typeorm';
 import { AppDataSource } from '@config/data-source.js';
 import {
-  RabsJob, RabsPayment, RabsInvoice, RabsVariation, RabsQuote, RabsQuoteLine, RabsProduct, RabsMaterialItem, RabsBooking, RabsFile, RabsPaymentReminder, RabsCustomer
+  RabsJob, RabsPayment, RabsInvoice, RabsVariation, RabsQuote, RabsQuoteLine, RabsProduct, RabsMaterialItem, RabsBooking, RabsFile, RabsPaymentReminder, RabsCustomer,
+  type ShippingStatus
 } from '@entities/rabs/RabsEntities.js';
 import {
-  Ctx, HttpError, bad, conflict, notFound, loadJob, nextNumber, addTimeline, recomputeJob, requireCap, storeFile, removeStoredFile, todayISO, dateOnly
+  Ctx, HttpError, bad, conflict, notFound, loadJob, nextNumber, addTimeline, recomputeJob, requireCap, storeFile, todayISO, dateOnly,
+  isOfficeUser, isScopedFieldUser, assertRequiredMedia, getSettings, effectiveDepositRule
 } from './rabsCore.js';
-import { round2, addVat, balanceDue } from './rabsCalc.js';
-import { DEFAULT_CHECKLISTS } from './rabsWorkflow.js';
-import { unitLabel } from './rabsQuotes.js';
-import { notifyEmail, notifySms } from './rabsNotify.js';
+import { round2, addVat, balanceDue, depositRequired } from './rabsCalc.js';
+import { DEFAULT_CHECKLISTS, DEFAULT_SHIPPING_OPTIONS, SLOT_TIME_DEFAULTS } from './rabsWorkflow.js';
+import { notifyEmail, notifySms, notifyWhatsApp, whatsappTemplates } from './rabsNotify.js';
 import { upsertCalendarEvent } from './rabsCalendar.js';
+import { buildInvoicePdfBuffer, resolveLetterhead, type PrintOptions } from './rabsPdf.js';
 
 const R = {
   jobs: () => AppDataSource.getRepository(RabsJob),
@@ -27,7 +29,10 @@ const R = {
   customers: () => AppDataSource.getRepository(RabsCustomer)
 };
 
+const UNIT_LABEL: Record<string, string> = { m2: 'm²', sqyd: 'sq yd', linear_m: 'm', item: 'each', pack: 'pack', roll: 'roll', stair: 'stair' };
+const unitLabel = (u: string) => UNIT_LABEL[u] ?? u;
 const money = (n: number) => `£${n.toFixed(2)}`;
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 // ---- Payments (deposit / part / balance) -------------------------------------
 
@@ -92,6 +97,50 @@ export async function deletePayment(ctx: Ctx, id: string) {
   return recomputeJob(ctx, p.jobId);
 }
 
+export async function updateJobDeposit(
+  ctx: Ctx,
+  jobId: string,
+  input: { depositMode?: 'percent' | 'fixed' | 'none' | null; depositPercent?: number | null; depositFixedAmount?: number | null }
+) {
+  requireCap(ctx, 'quotes', 'payments', 'admin');
+  const job = await loadJob(ctx, jobId);
+  if (job.closedAt) throw conflict('This job is closed');
+  const settings = await getSettings(ctx.orgId);
+  const patch: Partial<RabsJob> = {};
+  if (input.depositMode !== undefined) patch.depositMode = input.depositMode;
+  if (input.depositPercent !== undefined) patch.depositPercent = input.depositPercent === null ? null : round2(input.depositPercent);
+  if (input.depositFixedAmount !== undefined) patch.depositFixedAmount = input.depositFixedAmount === null ? null : round2(input.depositFixedAmount);
+
+  const nextJobState = { ...job, ...patch } as RabsJob;
+
+  // Also reflect on unaccepted draft quote if any
+  const [latest] = await R.quotes().find({ where: { jobId: job.id }, order: { id: 'DESC' }, take: 1 });
+  if (latest && (latest.status === 'draft' || latest.status === 'sent')) {
+    const qRule = effectiveDepositRule(settings, nextJobState, {
+      depositMode: input.depositMode !== undefined ? input.depositMode : latest.depositMode,
+      depositPercent: input.depositPercent !== undefined ? (patch.depositPercent ?? null) : latest.depositPercent,
+      depositFixedAmount: input.depositFixedAmount !== undefined ? (patch.depositFixedAmount ?? null) : latest.depositFixedAmount
+    });
+    await R.quotes().update(
+      { id: latest.id },
+      {
+        ...(input.depositMode !== undefined ? { depositMode: input.depositMode } : {}),
+        ...(input.depositPercent !== undefined ? { depositPercent: patch.depositPercent } : {}),
+        ...(input.depositFixedAmount !== undefined ? { depositFixedAmount: patch.depositFixedAmount } : {}),
+        depositRequired: depositRequired(latest.total, qRule)
+      }
+    );
+  }
+  if (job.acceptedQuoteId) {
+    const acc = await R.quotes().findOne({ where: { id: job.acceptedQuoteId } });
+    const rule = effectiveDepositRule(settings, nextJobState, acc);
+    patch.depositRequired = depositRequired(job.totalAmount, rule);
+  }
+  await R.jobs().update({ id: job.id }, patch);
+  await addTimeline(ctx, job.id, 'payment', 'Deposit settings updated on job');
+  return recomputeJob(ctx, job.id);
+}
+
 // ---- Variations (approved extras after acceptance) ---------------------------
 
 export async function addVariation(ctx: Ctx, jobId: string, input: { description: string; netAmount: number; approve?: boolean }) {
@@ -132,7 +181,7 @@ export async function setVariationStatus(ctx: Ctx, id: string, status: 'approved
   return recomputeJob(ctx, v.jobId);
 }
 
-// ---- Invoice: accepted quote + approved variations; payments apply automatically ----
+// ---- Invoice: accepted quote + approved variations + shipping; payments apply automatically ----
 
 async function invoicePayload(jobId: string) {
   const job = await R.jobs().findOneOrFail({ where: { id: jobId } });
@@ -149,10 +198,29 @@ async function invoicePayload(jobId: string) {
     total: l.lineTotal
   }));
   if (q.discountAmount > 0) lines.push({ room: null, type: 'discount', description: 'Discount', qty: 1, unit: '', unitPrice: -q.discountAmount, total: -q.discountAmount });
-  if (q.deliveryCharge > 0) lines.push({ room: null, type: 'delivery', description: 'Delivery', qty: 1, unit: '', unitPrice: q.deliveryCharge, total: q.deliveryCharge });
+
+  const shippingOverrideActive =
+    job.shippingMethod !== null ||
+    (job.shippingStatus && job.shippingStatus !== 'not_required') ||
+    Number(job.shippingCost || 0) > 0;
+  const effectiveDelivery = shippingOverrideActive ? Number(job.shippingCost || 0) : Number(q.deliveryCharge || 0);
+  const shippingDeltaNet = round2(effectiveDelivery - Number(q.deliveryCharge || 0));
+  const shippingDeltaVat = round2(shippingDeltaNet * Number(q.vatRate || 0));
+
+  if (effectiveDelivery > 0) {
+    lines.push({
+      room: null,
+      type: 'delivery',
+      description: `Delivery / Shipping${job.shippingMethod ? ` (${job.shippingMethod})` : ''}`,
+      qty: 1,
+      unit: '',
+      unitPrice: effectiveDelivery,
+      total: effectiveDelivery
+    });
+  }
   for (const v of vars) lines.push({ room: null, type: 'variation', description: `Variation: ${v.description}`, qty: 1, unit: '', unitPrice: v.netAmount, total: v.netAmount });
-  const net = round2(q.netTotal + vars.reduce((s, v) => s + v.netAmount, 0));
-  const vat = round2(q.vatAmount + vars.reduce((s, v) => s + v.vatAmount, 0));
+  const net = round2(q.netTotal + vars.reduce((s, v) => s + v.netAmount, 0) + shippingDeltaNet);
+  const vat = round2(q.vatAmount + vars.reduce((s, v) => s + v.vatAmount, 0) + shippingDeltaVat);
   return { job, q, lines, net, vat, total: round2(net + vat) };
 }
 
@@ -165,13 +233,14 @@ async function refreshInvoiceIfAny(ctx: Ctx, jobId: string) {
 }
 
 /** COLLECT BALANCE step: issue (or refresh) the invoice. */
-export async function generateInvoice(ctx: Ctx, jobId: string) {
+export async function generateInvoice(ctx: Ctx, jobId: string, dueDate?: string | null) {
   requireCap(ctx, 'invoices', 'payments');
   const job = await loadJob(ctx, jobId);
   if (!job.convertedAt) throw bad('Convert the quotation to a job first');
   const existing = await R.invoices().findOne({ where: { jobId: job.id } });
   if (existing) {
     await refreshInvoiceIfAny(ctx, job.id);
+    if (dueDate !== undefined) await R.invoices().update({ id: existing.id }, { dueDate: dueDate || null });
   } else {
     const p = await invoicePayload(job.id);
     const invoiceNumber = await nextNumber(ctx.orgId, 'invoice');
@@ -187,12 +256,167 @@ export async function generateInvoice(ctx: Ctx, jobId: string) {
       paidAmount: 0,
       balance: p.total,
       lines: p.lines,
-      issuedAt: new Date()
+      issuedAt: new Date(),
+      dueDate: dueDate || job.paymentDueDate || null
     });
     await addTimeline(ctx, job.id, 'invoice', `Invoice ${invoiceNumber} issued — total ${money(p.total)}`);
   }
   await recomputeJob(ctx, job.id);
   return R.invoices().findOneOrFail({ where: { jobId: job.id } });
+}
+
+export async function sendInvoice(
+  ctx: Ctx,
+  jobId: string,
+  opts: PrintOptions & { sendEmail?: boolean; sendWhatsapp?: boolean; dueDate?: string | null } = {}
+) {
+  requireCap(ctx, 'invoices', 'payments');
+  const job = await loadJob(ctx, jobId);
+  const inv = await generateInvoice(ctx, job.id, opts.dueDate);
+  const customer = await R.customers().findOneOrFail({ where: { id: job.rabsCustomerId as any } });
+  const settings = await getSettings(ctx.orgId);
+  const lh = resolveLetterhead(settings);
+
+  let mailRes: { sent: boolean; reason?: string; messageId?: string } = { sent: false, reason: 'Skipped by request' };
+  let waRes: { sent: boolean; configured: boolean; reason?: string; messageId?: string } = { sent: false, configured: false, reason: 'Skipped by request' };
+
+  if (opts.sendEmail !== false) {
+    let pdfAttachment: Array<{ filename: string; content: Buffer; contentType: string }> | undefined;
+    try {
+      const pdf = await buildInvoicePdfBuffer(ctx.orgId, job.id, {
+        hideMeasurements: opts.hideMeasurements,
+        hideCustomerDetails: opts.hideCustomerDetails
+      });
+      pdfAttachment = [{ filename: pdf.filename, content: pdf.buffer, contentType: 'application/pdf' }];
+    } catch (pdfErr: any) {
+      console.warn('[sendInvoice] PDF build failed:', pdfErr?.message || pdfErr);
+    }
+
+    mailRes = await notifyEmail({
+      to: customer.email,
+      subject: `Invoice ${inv.invoiceNumber} — ${job.jobNumber} (${lh.businessName || 'RABS'})`,
+      html: `<p>Hi ${customer.name},</p><p>Please find attached your invoice <strong>${inv.invoiceNumber}</strong> for job <strong>${job.jobNumber}</strong>.</p><p>Total: <strong>${money(inv.total)}</strong> · Balance due: <strong>${money(inv.balance)}</strong>${inv.dueDate ? ` · Due: ${inv.dueDate}` : ''}.</p>`,
+      text: `Invoice ${inv.invoiceNumber} for job ${job.jobNumber}: Total ${money(inv.total)}, Balance due ${money(inv.balance)}.`,
+      attachments: pdfAttachment
+    });
+    if (mailRes.sent) await addTimeline(ctx, job.id, 'invoice', `Invoice ${inv.invoiceNumber} emailed to ${customer.email}`);
+    else if (mailRes.reason && !mailRes.reason.includes('SMTP not configured') && !mailRes.reason.includes('No email')) {
+      await addTimeline(ctx, job.id, 'invoice', `Invoice email not sent: ${mailRes.reason}`);
+    }
+  }
+
+  if (opts.sendWhatsapp !== false) {
+    const tpl = whatsappTemplates.invoiceSent({
+      customerName: customer.name,
+      invoiceNumber: inv.invoiceNumber,
+      jobNumber: job.jobNumber,
+      total: Number(inv.total),
+      balance: Number(inv.balance),
+      dueDate: inv.dueDate,
+      businessName: lh.businessName || undefined
+    });
+    waRes = await notifyWhatsApp({ to: customer.phone, ...tpl });
+    if (waRes.sent) await addTimeline(ctx, job.id, 'invoice', `Invoice ${inv.invoiceNumber} sent via WhatsApp to ${customer.phone}`);
+  }
+
+  return { invoice: inv, notifications: { email: mailRes, whatsapp: waRes } };
+}
+
+export async function sendInvoiceById(
+  ctx: Ctx,
+  invoiceId: string,
+  opts: PrintOptions & { sendEmail?: boolean; sendWhatsapp?: boolean; dueDate?: string | null } = {}
+) {
+  requireCap(ctx, 'invoices', 'payments');
+  const inv = await R.invoices().findOne({ where: { id: invoiceId, organizationId: ctx.orgId } });
+  if (!inv) throw notFound('Invoice');
+  return sendInvoice(ctx, inv.jobId, opts);
+}
+
+// ---- Shipping management (Staff) ----------------------------------------------------
+
+export async function getJobShipping(ctx: Ctx, jobId: string) {
+  const job = await loadJob(ctx, jobId);
+  const settings = await getSettings(ctx.orgId);
+  const options = settings.shippingOptions?.length ? settings.shippingOptions : DEFAULT_SHIPPING_OPTIONS;
+  const scoped = isScopedFieldUser(ctx);
+  return {
+    jobId: job.id,
+    requiresDelivery: job.requiresDelivery,
+    shippingMethod: job.shippingMethod,
+    shippingAddress: job.shippingAddress || job.siteAddress,
+    ...(scoped ? {} : { shippingCost: Number(job.shippingCost || 0) }),
+    shippingCarrier: job.shippingCarrier,
+    shippingTrackingNumber: job.shippingTrackingNumber,
+    shippingStatus: job.shippingStatus,
+    shippedAt: job.shippedAt,
+    deliveredAt: job.deliveredAt,
+    shippingNotes: job.shippingNotes,
+    options: scoped ? options.map((o) => ({ code: o.code, label: o.label })) : options
+  };
+}
+
+export async function updateJobShipping(
+  ctx: Ctx,
+  jobId: string,
+  input: {
+    shippingMethod?: string | null;
+    shippingAddress?: string | null;
+    shippingCost?: number | null;
+    shippingCarrier?: string | null;
+    shippingTrackingNumber?: string | null;
+    shippingStatus?: ShippingStatus;
+    shippingNotes?: string | null;
+    requiresDelivery?: boolean;
+  }
+) {
+  requireCap(ctx, 'customers', 'bookings', 'quotes');
+  const job = await loadJob(ctx, jobId);
+  if (job.closedAt) throw conflict('This job is closed');
+  const settings = await getSettings(ctx.orgId);
+  const options = settings.shippingOptions?.length ? settings.shippingOptions : DEFAULT_SHIPPING_OPTIONS;
+
+  const patch: Partial<RabsJob> = {};
+  if (input.requiresDelivery !== undefined) patch.requiresDelivery = input.requiresDelivery;
+  if (input.shippingMethod !== undefined) {
+    patch.shippingMethod = input.shippingMethod?.trim() || null;
+    if (input.shippingCost === undefined && patch.shippingMethod) {
+      const matched = options.find((o) => o.code.toLowerCase() === patch.shippingMethod!.toLowerCase());
+      if (matched) patch.shippingCost = round2(matched.cost);
+    }
+  }
+  if (input.shippingAddress !== undefined) patch.shippingAddress = input.shippingAddress?.trim() || null;
+  if (input.shippingCost !== undefined && input.shippingCost !== null) patch.shippingCost = round2(Math.max(0, input.shippingCost));
+  if (input.shippingCarrier !== undefined) patch.shippingCarrier = input.shippingCarrier?.trim() || null;
+  if (input.shippingTrackingNumber !== undefined) patch.shippingTrackingNumber = input.shippingTrackingNumber?.trim() || null;
+  if (input.shippingNotes !== undefined) patch.shippingNotes = input.shippingNotes?.trim() || null;
+
+  if (input.shippingStatus !== undefined) {
+    patch.shippingStatus = input.shippingStatus;
+    if (input.shippingStatus === 'dispatched' && !job.shippedAt) patch.shippedAt = new Date();
+    if (input.shippingStatus === 'delivered' && !job.deliveredAt) patch.deliveredAt = new Date();
+  }
+
+  await R.jobs().update({ id: job.id }, patch);
+
+  // Sync draft quote deliveryCharge if quote is still draft and cost changed
+  const newCost = patch.shippingCost !== undefined ? patch.shippingCost : Number(job.shippingCost || 0);
+  const [latest] = await R.quotes().find({ where: { jobId: job.id }, order: { id: 'DESC' }, take: 1 });
+  if (latest && latest.status === 'draft' && patch.shippingCost !== undefined) {
+    await R.quotes().update({ id: latest.id }, { deliveryCharge: newCost });
+    const { updateQuote } = await import('./rabsQuotes.js');
+    await updateQuote(ctx, latest.id, { deliveryCharge: newCost });
+  }
+
+  await refreshInvoiceIfAny(ctx, job.id);
+  await addTimeline(
+    ctx,
+    job.id,
+    'shipping',
+    `Shipping updated${patch.shippingStatus ? ` (${patch.shippingStatus})` : ''}${patch.shippingTrackingNumber ? ` · Tracking: ${patch.shippingTrackingNumber}` : ''}${patch.shippingCost !== undefined ? ` · Cost: ${money(newCost)}` : ''}`
+  );
+  await recomputeJob(ctx, job.id);
+  return getJobShipping(ctx, job.id);
 }
 
 // ---- Materials & stock ---------------------------------------------------------
@@ -298,39 +522,129 @@ export async function setMaterialStatus(ctx: Ctx, id: string, status: 'ordered' 
   return all.map((x) => (x.id === id ? { ...x, status } : x));
 }
 
-/** When the work is complete, reserved stock is consumed (on hand and reserved both drop). qtyReserved keeps the amount used. */
 async function consumeMaterials(jobId: string) {
-  const items = await R.materials().find({ where: { jobId, status: 'reserved' } });
+  const items = await R.materials().find({ where: { jobId, status: In(['reserved', 'received']) } });
   for (const it of items) {
-    if (!it.variantId || it.qtyReserved <= 0) continue;
-    let left = it.qtyReserved;
-    const rows: Array<{ id: string; reserved: number }> = await AppDataSource.query(
-      'SELECT id, quantity_reserved reserved FROM stock_items WHERE variant_id = ? AND quantity_reserved > 0 ORDER BY id',
-      [it.variantId]
-    );
-    for (const r of rows) {
-      if (left <= 0) break;
-      const take = Math.min(Number(r.reserved), left);
-      await AppDataSource.query('UPDATE stock_items SET quantity_reserved = quantity_reserved - ?, quantity_on_hand = quantity_on_hand - ? WHERE id = ?', [take, take, r.id]);
-      left -= take;
+    if (it.status === 'reserved' && it.variantId && it.qtyReserved > 0) {
+      let left = it.qtyReserved;
+      const rows: Array<{ id: string; reserved: number }> = await AppDataSource.query(
+        'SELECT id, quantity_reserved reserved FROM stock_items WHERE variant_id = ? AND quantity_reserved > 0 ORDER BY id',
+        [it.variantId]
+      );
+      for (const r of rows) {
+        if (left <= 0) break;
+        const take = Math.min(Number(r.reserved), left);
+        await AppDataSource.query('UPDATE stock_items SET quantity_reserved = quantity_reserved - ?, quantity_on_hand = quantity_on_hand - ? WHERE id = ?', [take, take, r.id]);
+        left -= take;
+      }
+      await R.materials().update({ id: it.id }, { status: 'used', qtyReserved: it.qtyReserved - left });
+    } else {
+      await R.materials().update({ id: it.id }, { status: 'used' });
     }
-    await R.materials().update({ id: it.id }, { status: 'used', qtyReserved: it.qtyReserved - left });
   }
 }
 
-// ---- Fitting / delivery bookings & field work -------------------------------------
+// ---- Fitting / delivery bookings, time windows, conflict checks & field work ----
 
 export interface BookingInput {
   type: 'fitting' | 'delivery';
   scheduledDate: string;
   slot?: string;
+  startTime?: string | null;
+  estimatedDurationHours?: number | null;
+  customerAvailability?: string | null;
   staffUserId?: string | null;
   instructions?: string | null;
+  allowConflict?: boolean;
 }
 
 function validDate(v: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(new Date(`${v}T00:00:00Z`).getTime())) throw bad('Choose a valid date');
   return v;
+}
+
+function toMinutes(hhmm: string): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!m) throw bad(`Invalid time "${hhmm}". Use HH:MM format (e.g. 09:00)`);
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) throw bad(`Time "${hhmm}" out of range`);
+  return hh * 60 + mm;
+}
+
+function fromMinutes(min: number): string {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(min)));
+  const hh = Math.floor(clamped / 60);
+  const mm = clamped % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+export function resolveTimeWindow(slot?: string | null, startTime?: string | null, estimatedDurationHours?: number | null) {
+  const key = slot || 'AM';
+  const def = SLOT_TIME_DEFAULTS[key] || SLOT_TIME_DEFAULTS[key.toUpperCase()] || SLOT_TIME_DEFAULTS.AM;
+  const sTime = startTime?.trim() || def.startTime;
+  const startMin = toMinutes(sTime);
+  const durHours = estimatedDurationHours && estimatedDurationHours > 0 ? round2(estimatedDurationHours) : def.durationHours;
+  const endMin = startTime?.trim()
+    ? startMin + Math.round(durHours * 60)
+    : estimatedDurationHours && estimatedDurationHours > 0
+      ? startMin + Math.round(durHours * 60)
+      : toMinutes(def.endTime);
+  return {
+    slot: key,
+    startTime: fromMinutes(startMin),
+    endTime: fromMinutes(endMin),
+    startMin,
+    endMin,
+    estimatedDurationHours: durHours
+  };
+}
+
+export async function checkBookingConflicts(
+  orgId: string,
+  params: {
+    staffUserId?: string | null;
+    scheduledDate: string;
+    slot?: string | null;
+    startTime?: string | null;
+    estimatedDurationHours?: number | null;
+    excludeBookingId?: string | null;
+  }
+) {
+  if (!params.staffUserId) return { hasConflict: false, conflicts: [] as any[] };
+  const date = validDate(params.scheduledDate);
+  const win = resolveTimeWindow(params.slot, params.startTime, params.estimatedDurationHours);
+  const rows: Array<any> = await AppDataSource.query(
+    `SELECT b.id, b.job_id jobId, b.type, DATE_FORMAT(b.scheduled_date, '%Y-%m-%d') scheduledDate,
+            b.slot, b.start_time startTime, b.end_time endTime, b.estimated_duration_hours estimatedDurationHours,
+            j.job_number jobNumber
+       FROM rabs_bookings b
+       JOIN rabs_jobs j ON j.id = b.job_id
+      WHERE b.organization_id = ? AND b.staff_user_id = ? AND b.scheduled_date = ?
+        AND b.status IN ('booked', 'in_progress')
+        ${params.excludeBookingId ? 'AND b.id <> ?' : ''}`,
+    params.excludeBookingId ? [orgId, params.staffUserId, date, params.excludeBookingId] : [orgId, params.staffUserId, date]
+  );
+
+  const conflicts = rows.filter((r) => {
+    const other = resolveTimeWindow(r.slot, r.startTime, Number(r.estimatedDurationHours || 0));
+    return win.startMin < other.endMin && other.startMin < win.endMin;
+  }).map((r) => {
+    const other = resolveTimeWindow(r.slot, r.startTime, Number(r.estimatedDurationHours || 0));
+    return {
+      bookingId: String(r.id),
+      jobId: String(r.jobId),
+      jobNumber: r.jobNumber,
+      type: r.type,
+      scheduledDate: r.scheduledDate,
+      slot: r.slot,
+      startTime: other.startTime,
+      endTime: other.endTime,
+      estimatedDurationHours: other.estimatedDurationHours
+    };
+  });
+
+  return { hasConflict: conflicts.length > 0, window: { startTime: win.startTime, endTime: win.endTime, estimatedDurationHours: win.estimatedDurationHours }, conflicts };
 }
 
 export async function bookWork(ctx: Ctx, jobId: string, input: BookingInput) {
@@ -345,14 +659,49 @@ export async function bookWork(ctx: Ctx, jobId: string, input: BookingInput) {
     if (!u.length) throw bad('Selected staff member not found');
   }
   const current = await R.bookings().findOne({ where: { jobId: job.id, type: input.type, status: In(['booked', 'in_progress']) } });
+  const win = resolveTimeWindow(
+    input.slot ?? current?.slot ?? 'AM',
+    input.startTime !== undefined ? input.startTime : current?.startTime,
+    input.estimatedDurationHours !== undefined ? input.estimatedDurationHours : current?.estimatedDurationHours ?? job.estimatedFittingHours
+  );
+  const staffId = input.staffUserId !== undefined ? input.staffUserId : (current?.staffUserId ?? null);
+
+  if (staffId) {
+    const chk = await checkBookingConflicts(ctx.orgId, {
+      staffUserId: staffId,
+      scheduledDate: date,
+      slot: win.slot,
+      startTime: win.startTime,
+      estimatedDurationHours: win.estimatedDurationHours,
+      excludeBookingId: current?.id ?? null
+    });
+    if (chk.hasConflict && !(input.allowConflict && ctx.caps.has('admin'))) {
+      const c = chk.conflicts[0];
+      throw new HttpError(
+        409,
+        `Fitter/driver already has ${c.type} for ${c.jobNumber} on ${date} (${c.startTime}–${c.endTime}). Choose another slot or staff member.`,
+        { conflict: c, conflicts: chk.conflicts }
+      );
+    }
+  }
+
   let b: RabsBooking;
   if (current) {
     await R.bookings().update(
       { id: current.id },
-      { scheduledDate: date, slot: input.slot || current.slot, staffUserId: input.staffUserId ?? current.staffUserId, instructions: input.instructions ?? current.instructions }
+      {
+        scheduledDate: date,
+        slot: win.slot,
+        startTime: win.startTime,
+        endTime: win.endTime,
+        estimatedDurationHours: win.estimatedDurationHours,
+        customerAvailability: input.customerAvailability !== undefined ? input.customerAvailability : current.customerAvailability,
+        staffUserId: staffId,
+        instructions: input.instructions !== undefined ? input.instructions : current.instructions
+      }
     );
     b = await R.bookings().findOneOrFail({ where: { id: current.id } });
-    await addTimeline(ctx, job.id, 'booking', `${cap(input.type)} rescheduled to ${date} (${b.slot})`);
+    await addTimeline(ctx, job.id, 'booking', `${cap(input.type)} rescheduled to ${date} (${win.startTime}–${win.endTime})`);
   } else {
     b = await R.bookings().save(
       R.bookings().create({
@@ -360,27 +709,53 @@ export async function bookWork(ctx: Ctx, jobId: string, input: BookingInput) {
         jobId: job.id,
         type: input.type,
         scheduledDate: date,
-        slot: input.slot || 'AM',
-        staffUserId: input.staffUserId || null,
+        slot: win.slot,
+        startTime: win.startTime,
+        endTime: win.endTime,
+        estimatedDurationHours: win.estimatedDurationHours,
+        customerAvailability: input.customerAvailability?.trim() || job.customerAvailability || null,
+        staffUserId: staffId,
         status: 'booked',
         instructions: input.instructions || null,
         checklist: DEFAULT_CHECKLISTS[input.type].map((label) => ({ label, done: false })),
         createdBy: ctx.userId
       })
     );
-    if (input.type === 'delivery' && !job.requiresDelivery) await R.jobs().update({ id: job.id }, { requiresDelivery: true });
-    if (input.type === 'fitting' && !job.requiresFitting) await R.jobs().update({ id: job.id }, { requiresFitting: true });
-    const who = input.staffUserId ? (await AppDataSource.query('SELECT first_name f, last_name l FROM users WHERE id = ?', [input.staffUserId]))[0] : null;
-    await addTimeline(ctx, job.id, 'booking', `${cap(input.type)} booked for ${date} (${b.slot})${who ? ` with ${[who.f, who.l].filter(Boolean).join(' ')}` : ''}`);
+    const jobUpdate: Partial<RabsJob> = {};
+    if (input.type === 'delivery' && !job.requiresDelivery) jobUpdate.requiresDelivery = true;
+    if (input.type === 'fitting' && !job.requiresFitting) jobUpdate.requiresFitting = true;
+    if (input.customerAvailability !== undefined) jobUpdate.customerAvailability = input.customerAvailability?.trim() || null;
+    if (input.type === 'fitting') jobUpdate.estimatedFittingHours = win.estimatedDurationHours;
+    if (Object.keys(jobUpdate).length) await R.jobs().update({ id: job.id }, jobUpdate);
+
+    const who = staffId ? (await AppDataSource.query('SELECT first_name f, last_name l FROM users WHERE id = ?', [staffId]))[0] : null;
+    await addTimeline(
+      ctx,
+      job.id,
+      'booking',
+      `${cap(input.type)} booked for ${date} (${win.startTime}–${win.endTime}, est. ${win.estimatedDurationHours}h)${who ? ` with ${[who.f, who.l].filter(Boolean).join(' ')}` : ''}`
+    );
   }
+
+  if (input.customerAvailability !== undefined || input.type === 'fitting') {
+    await R.jobs().update(
+      { id: job.id },
+      {
+        ...(input.customerAvailability !== undefined ? { customerAvailability: input.customerAvailability?.trim() || null } : {}),
+        ...(input.type === 'fitting' ? { estimatedFittingHours: win.estimatedDurationHours } : {})
+      }
+    );
+  }
+
   try {
     const cust = await R.customers().findOne({ where: { id: job.rabsCustomerId as any } });
-    const start = new Date(`${date}T${b.slot === 'PM' ? '13:00:00' : b.slot === 'Evening' ? '17:00:00' : '09:00:00'}`);
-    const end = new Date(start.getTime() + (b.slot === 'All day' ? 8 : 4) * 3600_000);
+    const addr = job.siteAddress || (cust ? [cust.addressLine1, cust.city, cust.postcode].filter(Boolean).join(', ') : '');
+    const start = new Date(`${date}T${win.startTime}:00`);
+    const end = new Date(start.getTime() + win.estimatedDurationHours * 3600_000);
     const cal = await upsertCalendarEvent({
       summary: `RABS ${b.type}: ${cust?.name || job.jobNumber}`,
       description: `Job ${job.jobNumber}\n${b.instructions || ''}`,
-      location: [cust?.addressLine1, cust?.city, cust?.postcode].filter(Boolean).join(', '),
+      location: addr,
       startIso: start.toISOString(),
       endIso: end.toISOString(),
       existingEventId: b.googleCalendarEventId
@@ -392,10 +767,25 @@ export async function bookWork(ctx: Ctx, jobId: string, input: BookingInput) {
     if (cust?.email) {
       await notifyEmail({
         to: cust.email,
-        subject: `${cap(b.type)} booked — ${date}`,
-        html: `<p>Hi ${cust.name},</p><p>Your <strong>${b.type}</strong> is booked for <strong>${date}</strong> (${b.slot}).</p>`,
-        text: `Your ${b.type} is booked for ${date} (${b.slot}).`
+        subject: `${cap(b.type)} booked — ${date} (${win.startTime}–${win.endTime})`,
+        html: `<p>Hi ${cust.name},</p><p>Your <strong>${b.type}</strong> is booked for <strong>${date}</strong> (${win.startTime}–${win.endTime}, est. ${win.estimatedDurationHours}h).</p>`,
+        text: `Your ${b.type} is booked for ${date} (${win.startTime}–${win.endTime}).`
       });
+    }
+    if (cust?.phone) {
+      const lh = resolveLetterhead(ctx.settings);
+      const tpl = whatsappTemplates.fittingScheduled({
+        customerName: cust.name,
+        jobNumber: job.jobNumber,
+        type: b.type,
+        date,
+        timeWindow: `${win.startTime}–${win.endTime}`,
+        durationHours: win.estimatedDurationHours,
+        address: addr,
+        businessName: lh.businessName || undefined
+      });
+      const wa = await notifyWhatsApp({ to: cust.phone, ...tpl });
+      if (wa.sent) await addTimeline(ctx, job.id, 'notification', `${cap(b.type)} WhatsApp notification sent to ${cust.phone}`);
     }
   } catch (e: any) {
     console.warn('[bookWork] calendar/notify', e?.message || e);
@@ -405,13 +795,30 @@ export async function bookWork(ctx: Ctx, jobId: string, input: BookingInput) {
   return b;
 }
 
+export async function updateBooking(ctx: Ctx, bookingId: string, input: Partial<BookingInput>) {
+  requireCap(ctx, 'bookings');
+  const b = await R.bookings().findOne({ where: { id: bookingId, organizationId: ctx.orgId } });
+  if (!b) throw notFound('Booking');
+  return bookWork(ctx, b.jobId, {
+    type: input.type || b.type,
+    scheduledDate: input.scheduledDate || dateOnly(b.scheduledDate),
+    slot: input.slot ?? b.slot,
+    startTime: input.startTime !== undefined ? input.startTime : b.startTime,
+    estimatedDurationHours: input.estimatedDurationHours !== undefined ? input.estimatedDurationHours : b.estimatedDurationHours,
+    customerAvailability: input.customerAvailability !== undefined ? input.customerAvailability : b.customerAvailability,
+    staffUserId: input.staffUserId !== undefined ? input.staffUserId : b.staffUserId,
+    instructions: input.instructions !== undefined ? input.instructions : b.instructions,
+    allowConflict: input.allowConflict
+  });
+}
+
 /** Log / send a payment reminder (deposit, balance, overdue). */
 export async function createPaymentReminder(
   ctx: Ctx,
   jobId: string,
   input: {
     kind?: 'deposit' | 'balance' | 'overdue';
-    channel?: 'email' | 'sms' | 'call' | 'note';
+    channel?: 'email' | 'sms' | 'whatsapp' | 'call' | 'note';
     dueDate?: string | null;
     notes?: string | null;
     send?: boolean;
@@ -425,7 +832,7 @@ export async function createPaymentReminder(
   let outcome: string | null = null;
   let sentAt: Date | null = null;
 
-  if (input.send !== false && (channel === 'email' || channel === 'sms')) {
+  if (input.send !== false && (channel === 'email' || channel === 'sms' || channel === 'whatsapp')) {
     const amount = kind === 'deposit' ? Math.max(0, job.depositRequired - job.paidAmount) : job.balanceDue;
     const body = `Reminder: ${kind} payment of £${amount.toFixed(2)} is due for job ${job.jobNumber}.`;
     if (channel === 'email') {
@@ -437,6 +844,19 @@ export async function createPaymentReminder(
       });
       outcome = mail.sent ? 'email_sent' : `email_skipped:${mail.reason || 'failed'}`;
       if (mail.sent) sentAt = new Date();
+    } else if (channel === 'whatsapp') {
+      const lh = resolveLetterhead(ctx.settings);
+      const tpl = whatsappTemplates.depositDue({
+        customerName: customer.name,
+        jobNumber: job.jobNumber,
+        depositRequired: Number(job.depositRequired),
+        outstanding: amount,
+        dueDate: input.dueDate || job.paymentDueDate,
+        businessName: lh.businessName || undefined
+      });
+      const wa = await notifyWhatsApp({ to: customer.phone, ...tpl });
+      outcome = wa.sent ? 'whatsapp_sent' : `whatsapp_skipped:${wa.reason || 'failed'}`;
+      if (wa.sent) sentAt = new Date();
     } else {
       const sms = await notifySms({ to: customer.phone, body });
       outcome = sms.sent ? 'sms_sent' : `sms_skipped:${sms.reason || 'failed'}`;
@@ -471,7 +891,32 @@ export async function listPaymentReminders(ctx: Ctx, jobId: string) {
   return R.reminders().find({ where: { jobId, organizationId: ctx.orgId }, order: { id: 'DESC' } });
 }
 
-const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export async function sendJobNotification(
+  ctx: Ctx,
+  jobId: string,
+  input: { channel: 'email' | 'whatsapp' | 'both'; subject?: string; message?: string; template?: string }
+) {
+  requireCap(ctx, 'customers', 'appointments', 'bookings', 'payments', 'quotes');
+  const job = await loadJob(ctx, jobId);
+  const customer = await R.customers().findOneOrFail({ where: { id: job.rabsCustomerId as any } });
+  const lh = resolveLetterhead(ctx.settings);
+  const msg = input.message?.trim() || `Update regarding your RABS job ${job.jobNumber}.`;
+  const results: Record<string, unknown> = {};
+
+  if (input.channel === 'email' || input.channel === 'both') {
+    results.email = await notifyEmail({
+      to: customer.email,
+      subject: input.subject?.trim() || `${lh.businessName || 'RABS'} — Job ${job.jobNumber}`,
+      html: `<p>Hi ${customer.name},</p><p>${msg.replace(/\n/g, '<br/>')}</p>`,
+      text: msg
+    });
+  }
+  if (input.channel === 'whatsapp' || input.channel === 'both') {
+    results.whatsapp = await notifyWhatsApp({ to: customer.phone, body: msg });
+  }
+  await addTimeline(ctx, job.id, 'notification', `Customer notification (${input.channel}) triggered`);
+  return results;
+}
 
 async function loadBooking(ctx: Ctx, id: string) {
   const b = await R.bookings().findOne({ where: { id, organizationId: ctx.orgId } });
@@ -495,7 +940,9 @@ export async function startBooking(ctx: Ctx, id: string) {
   const b = await loadBooking(ctx, id);
   if (b.status === 'complete' || b.status === 'cancelled') throw conflict(`This ${b.type} is ${b.status}`);
   if (b.status === 'booked') {
-    await R.bookings().update({ id }, { status: 'in_progress', startedAt: new Date() });
+    const now = new Date();
+    await R.bookings().update({ id }, { status: 'in_progress', startedAt: now });
+    await R.jobs().update({ id: b.jobId }, { workStartedAt: now });
     await addTimeline(ctx, b.jobId, 'fieldwork', `${cap(b.type)} started on site`);
   }
   await recomputeJob(ctx, b.jobId);
@@ -514,10 +961,10 @@ export async function addBookingPhotos(ctx: Ctx, id: string, kind: 'before' | 'a
   if (!files?.length) throw bad('Choose at least one photo');
   const saved: RabsFile[] = [];
   for (const f of files) {
-    const { url, key } = await storeFile(ctx.orgId, `jobs/${b.jobId}/${b.type}`, f, { imagesOnly: true });
+    const { url, key, mimeType, sizeBytes } = await storeFile(ctx.orgId, `jobs/${b.jobId}/${b.type}`, f, { imagesOnly: true, maxMb: 50 });
     saved.push(
       await R.files().save(
-        R.files().create({ organizationId: ctx.orgId, jobId: b.jobId, bookingId: b.id, kind, url, storageKey: key, mimeType: f.mimetype, sizeBytes: f.size, uploadedBy: ctx.userId })
+        R.files().create({ organizationId: ctx.orgId, jobId: b.jobId, bookingId: b.id, kind, url, storageKey: key, mimeType, sizeBytes, uploadedBy: ctx.userId })
       )
     );
   }
@@ -527,14 +974,20 @@ export async function addBookingPhotos(ctx: Ctx, id: string, kind: 'before' | 'a
 
 export async function saveSignature(ctx: Ctx, id: string, dataUrl: string, signedName: string) {
   const b = await loadBooking(ctx, id);
-  const m = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl || '');
+  const m = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/i.exec(dataUrl || '');
   if (!m) throw bad('Signature image is missing — ask the customer to sign in the box');
+  const fmt = m[1].toLowerCase() === 'jpg' ? 'jpeg' : m[1].toLowerCase();
   const buffer = Buffer.from(m[2], 'base64');
   if (buffer.length < 200) throw bad('The signature looks empty — ask the customer to sign again');
-  if (buffer.length > 2 * 1024 * 1024) throw bad('Signature image is too large');
-  const { url, key } = await storeFile(ctx.orgId, `jobs/${b.jobId}/signatures`, { buffer, originalname: `signature.${m[1] === 'png' ? 'png' : 'jpg'}`, mimetype: `image/${m[1]}`, size: buffer.length }, { imagesOnly: true });
+  if (buffer.length > 5 * 1024 * 1024) throw bad('Signature image is too large');
+  const { url, key, mimeType, sizeBytes } = await storeFile(
+    ctx.orgId,
+    `jobs/${b.jobId}/signatures`,
+    { buffer, originalname: `signature.${fmt === 'png' ? 'png' : fmt === 'webp' ? 'webp' : 'jpg'}`, mimetype: `image/${fmt}`, size: buffer.length },
+    { imagesOnly: true }
+  );
   const f = await R.files().save(
-    R.files().create({ organizationId: ctx.orgId, jobId: b.jobId, bookingId: b.id, kind: 'signature', url, storageKey: key, mimeType: `image/${m[1]}`, sizeBytes: buffer.length, caption: `Signed by ${signedName}`, uploadedBy: ctx.userId })
+    R.files().create({ organizationId: ctx.orgId, jobId: b.jobId, bookingId: b.id, kind: 'signature', url, storageKey: key, mimeType, sizeBytes, caption: `Signed by ${signedName}`, uploadedBy: ctx.userId })
   );
   await R.bookings().update({ id }, { signatureFileId: f.id, signedName: signedName.trim(), signedAt: new Date() });
   await addTimeline(ctx, b.jobId, 'signature', `Customer signed off (${signedName.trim()})`);
@@ -546,34 +999,48 @@ export async function completeBooking(ctx: Ctx, id: string, notes?: string | nul
   if (b.status === 'complete') return recomputeJob(ctx, b.jobId);
   if (b.status === 'cancelled') throw conflict('This booking was cancelled');
   if (!b.signatureFileId) throw bad('The customer must sign before the job can be completed');
-  const afterPhotos = await R.files().count({ where: { bookingId: b.id, kind: 'after' } });
-  if (!afterPhotos) throw bad(`Take at least one "after" photo before completing the ${b.type}`);
+
+  const job = await loadJob(ctx, b.jobId);
+  const beforeStage = b.type === 'delivery' ? 'delivery_before' : 'fitting_before';
+  const afterStage = b.type === 'delivery' ? 'delivery_after' : 'fitting_after';
+  await assertRequiredMedia(ctx.orgId, beforeStage, job, b);
+  await assertRequiredMedia(ctx.orgId, afterStage, job, b);
+  await assertRequiredMedia(ctx.orgId, 'completion', job, b);
+
   await R.bookings().update({ id }, { status: 'complete', completedAt: new Date(), ...(notes ? { completionNotes: notes } : {}) });
   const open = (b.checklist || []).filter((c) => !c.done).length;
   await addTimeline(ctx, b.jobId, 'fieldwork', `${cap(b.type)} completed${open ? ` (${open} checklist item(s) not ticked)` : ''}`);
-  const job = await recomputeJob(ctx, b.jobId);
-  if (job.completedAt) {
+  const afterJob = await recomputeJob(ctx, b.jobId);
+  if (afterJob.completedAt) {
     await consumeMaterials(b.jobId);
     await addTimeline(ctx, b.jobId, 'complete', 'All work complete — ready to collect balance');
   }
-  return job;
+  return afterJob;
 }
 
 export async function myWork(ctx: Ctx, scope: 'today' | 'upcoming' | 'all' = 'upcoming') {
   requireCap(ctx, 'fieldwork');
   const today = todayISO();
+  const office = isOfficeUser(ctx);
   const where = scope === 'today' ? 'b.scheduled_date = ?' : scope === 'upcoming' ? "(b.scheduled_date >= ? OR b.status = 'in_progress')" : '1=1 OR ? IS NULL';
-  return AppDataSource.query(
-    `SELECT b.id, b.job_id jobId, b.type, DATE_FORMAT(b.scheduled_date, '%Y-%m-%d') scheduledDate, b.slot, b.status, b.instructions,
+  const rows = await AppDataSource.query(
+    `SELECT b.id, b.job_id jobId, b.type, DATE_FORMAT(b.scheduled_date, '%Y-%m-%d') scheduledDate, b.slot,
+            b.start_time startTime, b.end_time endTime, b.estimated_duration_hours estimatedDurationHours,
+            b.customer_availability customerAvailability, b.status, b.instructions,
             j.job_number jobNumber, j.status jobStatus, c.name customerName, c.phone customerPhone,
             COALESCE(j.site_address, CONCAT_WS(', ', c.address_line1, c.address_line2, c.city, c.postcode)) address
        FROM rabs_bookings b
        JOIN rabs_jobs j ON j.id = b.job_id
        JOIN rabs_customers c ON c.id = j.rabs_customer_id
       WHERE b.organization_id = ? AND b.staff_user_id = ? AND b.status <> 'cancelled' AND (${where})
-      ORDER BY b.scheduled_date ASC, b.slot ASC LIMIT 200`,
+      ORDER BY b.scheduled_date ASC, b.start_time ASC, b.slot ASC LIMIT 200`,
     [ctx.orgId, ctx.userId, today]
   );
+  if (office) return rows;
+  return rows.map((r: any) => ({
+    ...r,
+    customerName: String(r.customerName || '').trim().split(/\s+/)[0] || 'Customer'
+  }));
 }
 
 // ---- Issue / snag, close, reopen ----------------------------------------------------
@@ -581,7 +1048,6 @@ export async function myWork(ctx: Ctx, scope: 'today' | 'upcoming' | 'all' = 'up
 export async function raiseIssue(ctx: Ctx, jobId: string, note: string) {
   const job = await loadJob(ctx, jobId);
   if (job.closedAt) {
-    // A snag after the job was closed (e.g. customer calls back) reopens the job so it can be put right.
     requireCap(ctx, 'customers', 'admin');
     await R.jobs().update({ id: job.id }, { closedAt: null, hasIssue: true, issueNote: note.trim() });
     await addTimeline(ctx, job.id, 'reopened', `Job reopened for a snag after closing: ${note.trim()}`);
@@ -612,6 +1078,9 @@ export async function closeJob(ctx: Ctx, jobId: string, opts: { force?: boolean;
     requireCap(ctx, 'admin');
     if (!opts.reason?.trim()) throw bad('Give a reason for closing early');
   }
+  if (!opts.force) {
+    await assertRequiredMedia(ctx.orgId, 'job_close', job);
+  }
   await R.jobs().update({ id: job.id }, { closedAt: new Date() });
   await addTimeline(ctx, job.id, 'closed', ready ? 'Job closed — fully paid and complete' : `Job closed early by admin: ${opts.reason}`);
   return recomputeJob(ctx, job.id);
@@ -627,10 +1096,6 @@ export async function reopenJob(ctx: Ctx, jobId: string) {
 
 // ---- Delete a job (admin only: mistakes / test records) ---------------------------
 
-/**
- * Permanently removes a job and everything attached to it. Reserved stock is released and stock used on the job is
- * put back. The customer is removed too when they have no other jobs and `deleteCustomer` is set.
- */
 export async function deleteJob(ctx: Ctx, jobId: string, opts: { confirm: string; reason?: string | null; deleteCustomer?: boolean }) {
   requireCap(ctx, 'admin');
   const job = await loadJob(ctx, jobId);
@@ -648,6 +1113,7 @@ export async function deleteJob(ctx: Ctx, jobId: string, opts: { confirm: string
     }
   }
   const files = await R.files().find({ where: { jobId: job.id } });
+  const { removeStoredFile } = await import('./rabsCore.js');
   for (const f of files) await removeStoredFile(f.storageKey).catch(() => undefined);
 
   const customer = await AppDataSource.query('SELECT id, customer_id coreId, name FROM rabs_customers WHERE id = ?', [job.rabsCustomerId]);
@@ -655,7 +1121,11 @@ export async function deleteJob(ctx: Ctx, jobId: string, opts: { confirm: string
     const q = (sql: string) => em.query(sql, [job.id]);
     await q('DELETE a FROM rabs_room_accessories a JOIN rabs_rooms r ON r.id = a.room_id WHERE r.job_id = ?');
     await q('DELETE l FROM rabs_quote_lines l JOIN rabs_quotes qt ON qt.id = l.quote_id WHERE qt.job_id = ?');
-    for (const t of ['rabs_rooms', 'rabs_measurements', 'rabs_appointments', 'rabs_quotes', 'rabs_variations', 'rabs_invoices', 'rabs_payments', 'rabs_material_items', 'rabs_bookings', 'rabs_files', 'rabs_timeline']) {
+    for (const t of [
+      'rabs_rooms', 'rabs_measurements', 'rabs_appointments', 'rabs_quotes', 'rabs_variations',
+      'rabs_invoices', 'rabs_payments', 'rabs_material_items', 'rabs_bookings', 'rabs_files',
+      'rabs_timeline', 'rabs_payment_reminders', 'rabs_reminder_logs'
+    ]) {
       await q(`DELETE FROM ${t} WHERE job_id = ?`);
     }
     await q('DELETE FROM rabs_jobs WHERE id = ?');

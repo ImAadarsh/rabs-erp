@@ -15,10 +15,13 @@ String joinClean(List<dynamic> parts, {String sep = ' · '}) {
 String humanStatus(dynamic codeOrLabel) {
   final s = nz(codeOrLabel, '');
   if (s.isEmpty) return 'In progress';
-  if (s.contains(' ') || s != s.toUpperCase()) return s;
+  if (s.contains(' ')) return s;
+  // Codes like FITTING_BOOKED or in_transit become "Fitting Booked" / "In Transit".
+  // Mixed-case labels (e.g. "Measured", "inProgress") are left exactly as supplied.
+  if (s != s.toUpperCase() && s != s.toLowerCase()) return s;
   return s
       .toLowerCase()
-      .split('_')
+      .split(RegExp(r'[_\-]'))
       .where((w) => w.isNotEmpty)
       .map((w) => '${w[0].toUpperCase()}${w.substring(1)}')
       .join(' ');

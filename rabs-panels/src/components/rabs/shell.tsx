@@ -5,15 +5,35 @@ import { usePathname, useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Home, Briefcase, Plus, CalendarDays, HardHat, BarChart3, Settings, Search, LogOut, LayoutGrid, Loader2 } from 'lucide-react';
 import clsx from 'clsx';
-import { BrandWordmark } from '@/components/brand-wordmark';
 import { useSession } from '@/hooks/use-session';
 import { clearSession } from '@/lib/auth';
-import { rabs, errMsg, type RabsMeta } from '@/lib/rabs-api';
+import { rabs, errMsg, unitOf, type AreaUnit, type RabsMeta } from '@/lib/rabs-api';
 import { StatusBadge } from './ui';
 
 type MetaCtx = { meta: RabsMeta | null; can: (cap: string) => boolean; reload: () => Promise<void> };
 const Ctx = createContext<MetaCtx>({ meta: null, can: () => false, reload: async () => {} });
 export const useRabs = () => useContext(Ctx);
+/** Area unit to display: the job's own unit if it has one, else the organisation default (m² unless changed in Admin). */
+export function useAreaUnit(jobUnit?: string | null): AreaUnit {
+  const { meta } = useRabs();
+  return unitOf(jobUnit, meta?.settings?.defaultAreaUnit);
+}
+
+/** Round RABS badge + name. `compact` shows only the badge (mobile header). */
+function RabsMark({ compact }: { compact?: boolean }) {
+  return (
+    <span className="inline-flex items-center gap-2.5 min-w-0">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img src="/brand/rabs-circle.png" alt="RABS" className={clsx('rounded-full object-cover shrink-0 ring-2 ring-gold/70', 'h-10 w-10')} />
+      {!compact && (
+        <span className="leading-tight min-w-0">
+          <span className="block text-sm font-extrabold tracking-wide text-brand">RABS</span>
+          <span className="block text-[10px] font-semibold tracking-[0.18em] text-muted-foreground truncate">CARPETS &amp; FURNITURE</span>
+        </span>
+      )}
+    </span>
+  );
+}
 
 type NavItem = { href: string; label: string; icon: typeof Home; cap?: string; match?: (p: string) => boolean };
 
@@ -69,7 +89,7 @@ export function RabsShell({ children }: { children: ReactNode }) {
         {/* Desktop side nav */}
         <aside className="hidden md:flex fixed inset-y-0 left-0 w-60 flex-col bg-card border-r border-border z-30">
           <Link href="/rabs" className="h-16 flex items-center px-5 border-b border-border">
-            <BrandWordmark tone="onLight" size="sm" />
+            <RabsMark />
           </Link>
           <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
             {items.map((n) => (
@@ -204,7 +224,7 @@ function TopBar({ fieldOnly }: { fieldOnly: boolean }) {
     <header className="sticky top-0 z-20 max-w-full bg-card/90 backdrop-blur border-b border-border">
       <div className="mx-auto flex h-16 w-full min-w-0 max-w-6xl items-center gap-2 px-3 md:gap-3 md:px-6">
         <Link href="/rabs" className="md:hidden shrink-0 max-w-[5.5rem]">
-          <BrandWordmark tone="onLight" size="sm" className="max-w-[5.5rem]" />
+          <RabsMark compact />
         </Link>
         <div className="relative min-w-0 flex-1">
           <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />

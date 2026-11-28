@@ -1,11 +1,14 @@
 import 'reflect-metadata';
+import fs from 'fs/promises';
 import { createServer } from 'http';
 import app from './app.js';
 import { AppDataSource } from './config/data-source.js';
 import { env } from './config/env.js';
+import { uploadsRoot } from './utils/storage.js';
 
 async function bootstrap(): Promise<void> {
   try {
+    await fs.mkdir(uploadsRoot, { recursive: true, mode: 0o755 }).catch(() => undefined);
     await AppDataSource.initialize();
     try {
       const { ensureSocialSchema } = await import('@services/social/ensureSocialSchema.js');
@@ -19,6 +22,8 @@ async function bootstrap(): Promise<void> {
     startLedgerAutoPostCron();
     const { startReportSchedulerCron } = await import('@services/analytics/reportScheduler.service.js');
     startReportSchedulerCron();
+    const { startRabsReminderCron } = await import('@services/rabs/rabsReminders.js');
+    startRabsReminderCron();
     const server = createServer(app);
     server.listen(env.PORT, env.HOST, () => {
       // eslint-disable-next-line no-console

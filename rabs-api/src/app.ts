@@ -46,6 +46,7 @@ app.use('/api/social/meta/callback', (_req, res, next) => {
 });
 app.use(
   '/uploads',
+  cors({ origin: true, credentials: true }),
   express.static(uploadsRoot, {
     maxAge: '30d',
     index: false,
@@ -57,8 +58,8 @@ app.use(
     }
   })
 );
-app.use(express.json({ limit: '2mb' }));
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '10mb' }));
+app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 app.get('/health', (_req, res) => {
   res.json({ status: 'ok', env: env.NODE_ENV });

@@ -17,6 +17,7 @@ import '../features/staff/quote_page.dart';
 import '../features/staff/reports_page.dart';
 import '../features/customer/customer_home_page.dart';
 import '../features/customer/customer_job_page.dart';
+import '../features/customer/customer_order_page.dart';
 
 final _rootKey = GlobalKey<NavigatorState>();
 
@@ -53,10 +54,10 @@ final routerProvider = Provider<GoRouter>((ref) {
       return null;
     },
     routes: [
-      GoRoute(path: '/login', builder: (_, __) => const LoginPage()),
+      GoRoute(path: '/login', builder: (_, _) => const LoginPage()),
       GoRoute(
         path: '/field',
-        builder: (_, __) => const FieldHomePage(),
+        builder: (_, _) => const FieldHomePage(),
         routes: [
           GoRoute(
             path: 'jobs/:jobId/work/:bookingId',
@@ -68,10 +69,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         ],
       ),
       ShellRoute(
-        builder: (_, __, child) => StaffShell(child: child),
+        builder: (_, _, child) => StaffShell(child: child),
         routes: [
-          GoRoute(path: '/staff', builder: (_, __) => const StaffHomePage()),
-          GoRoute(path: '/staff/jobs', builder: (_, __) => const JobsListPage()),
+          GoRoute(path: '/staff', builder: (_, _) => const StaffHomePage()),
+          GoRoute(path: '/staff/jobs', builder: (_, _) => const JobsListPage()),
           GoRoute(path: '/staff/jobs/:id', builder: (_, s) => JobDetailPage(jobId: s.pathParameters['id']!)),
           GoRoute(path: '/staff/jobs/:id/measure', builder: (_, s) => MeasurePage(jobId: s.pathParameters['id']!)),
           GoRoute(path: '/staff/jobs/:id/quote', builder: (_, s) => QuotePage(jobId: s.pathParameters['id']!)),
@@ -82,19 +83,23 @@ final routerProvider = Provider<GoRouter>((ref) {
               bookingId: s.pathParameters['bookingId']!,
             ),
           ),
-          GoRoute(path: '/staff/new', builder: (_, __) => const NewEnquiryPage()),
-          GoRoute(path: '/staff/diary', builder: (_, __) => const DiaryPage()),
-          GoRoute(path: '/staff/reports', builder: (_, __) => const ReportsPage()),
-          GoRoute(path: '/staff/work', builder: (_, __) => const FieldHomePage(embeddedInStaff: true)),
+          GoRoute(path: '/staff/new', builder: (_, _) => const NewEnquiryPage()),
+          GoRoute(path: '/staff/diary', builder: (_, _) => const DiaryPage()),
+          GoRoute(path: '/staff/reports', builder: (_, _) => const ReportsPage()),
+          GoRoute(path: '/staff/work', builder: (_, _) => const FieldHomePage(embeddedInStaff: true)),
         ],
       ),
       GoRoute(
         path: '/customer',
-        builder: (_, __) => const CustomerHomePage(),
+        builder: (_, _) => const CustomerHomePage(),
         routes: [
           GoRoute(
             path: 'jobs/:id',
             builder: (_, s) => CustomerJobPage(jobId: s.pathParameters['id']!),
+          ),
+          GoRoute(
+            path: 'orders/:id',
+            builder: (_, s) => CustomerOrderPage(orderId: s.pathParameters['id']!),
           ),
         ],
       ),
@@ -104,7 +109,7 @@ final routerProvider = Provider<GoRouter>((ref) {
 
 class _AuthListenable extends ChangeNotifier {
   _AuthListenable(this.ref) {
-    ref.listen(authProvider, (_, __) => notifyListeners());
+    ref.listen(authProvider, (_, _) => notifyListeners());
   }
   final Ref ref;
 }

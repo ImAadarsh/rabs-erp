@@ -25,14 +25,14 @@ export function AccModal({
   const max = xwide ? 'max-w-3xl' : wide ? 'max-w-xl' : 'max-w-lg';
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/55 backdrop-blur-sm">
+    <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center p-0 sm:p-4 bg-black/55 backdrop-blur-sm">
       <div
-        className={`w-full ${max} overflow-hidden max-h-[90vh] overflow-y-auto rounded-2xl border border-border/60 bg-card shadow-2xl`}
+        className={`w-full ${max} overflow-hidden max-h-[92vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl border border-border/60 bg-card shadow-2xl`}
         role="dialog"
         aria-modal="true"
         aria-label={title}
       >
-        <div className="sticky top-0 z-10 px-6 py-4 border-b border-border/60 flex items-center justify-between bg-muted/40 backdrop-blur-sm">
+        <div className="sticky top-0 z-10 px-4 sm:px-6 py-4 border-b border-border/60 flex items-center justify-between bg-muted/40 backdrop-blur-sm">
           <h2 className="text-lg font-bold text-foreground flex items-center gap-2.5 tracking-tight">
             {Icon ? (
               <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-brand/15 text-brand ring-1 ring-brand/25">
@@ -50,7 +50,7 @@ export function AccModal({
             <X size={18} />
           </button>
         </div>
-        <div className="p-6 space-y-4">{children}</div>
+        <div className="p-4 sm:p-6 space-y-4 min-w-0">{children}</div>
       </div>
     </div>
   );
@@ -69,7 +69,7 @@ export function AccField({
 }) {
   return (
     <div className="space-y-1.5">
-      <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-[0.14em]">
+      <label className="block text-[11px] font-bold text-muted-foreground uppercase tracking-[0.14em]">
         {label}
       </label>
       {children}

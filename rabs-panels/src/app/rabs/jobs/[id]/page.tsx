@@ -8,11 +8,11 @@ import { toast } from 'sonner';
 import {
   Phone, MapPin, MessageCircle, Pencil, Ruler, FileText, Package, Hammer, Truck, Wallet, History, AlertTriangle, Printer, Plus, Paperclip, CalendarClock, CheckCircle2, RotateCcw, Trash2, UserPlus
 } from 'lucide-react';
-import { useRabs } from '@/components/rabs/shell';
+import { useAreaUnit, useRabs } from '@/components/rabs/shell';
 import { Btn, Card, Empty, NextActionButton, ProgressBar, Row, Spinner, StatusBadge } from '@/components/rabs/ui';
 import { AcceptModal, AppointmentModal, BookingModal, CloseModal, ConvertModal, CustomerModal, DeleteJobModal, IssueModal, PaymentModal, VariationModal } from '@/components/rabs/job-modals';
 import { Thumbs } from '@/components/rabs/thumbs';
-import { rabs, errMsg, gbp, fmtDate, fmtDateTime, num, UNIT_LABEL } from '@/lib/rabs-api';
+import { rabs, errMsg, gbp, fmtDate, fmtDateTime, num, areaBoth, UNIT_LABEL } from '@/lib/rabs-api';
 
 type ModalKind =
   | null
@@ -48,6 +48,7 @@ export default function JobPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { can, meta } = useRabs();
+  const defaultUnit = useAreaUnit();
   const [agg, setAgg] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalKind>(null);
@@ -317,7 +318,7 @@ export default function JobPage() {
                       <div>
                         <div className="font-bold">{r.name}</div>
                         <div className="text-xs text-muted-foreground">
-                          {r.areaM2 > 0 ? `${num(r.lengthM)} × ${num(r.widthM)} m · ${num(r.areaM2)} m² · ${num(r.areaSqyd)} sq yd` : 'Item'}
+                          {r.areaM2 > 0 ? `${num(r.lengthM)} × ${num(r.widthM)} m · ${areaBoth(r.areaM2, r.areaSqyd, agg?.job?.areaUnit || defaultUnit)}` : 'Item'}
                           {r.stairs > 0 ? ` · ${r.stairs} stairs` : ''}
                         </div>
                         <div className="text-sm mt-1">{r.product ? `${r.product.name}${r.product.colour ? ` — ${r.product.colour}` : ''}` : <span className="text-red-600">No product chosen</span>}</div>

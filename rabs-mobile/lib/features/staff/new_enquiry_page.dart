@@ -3,6 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api_client.dart';
+import '../../core/meta_provider.dart';
+import '../../core/rabs_repo.dart';
+import '../../shared/responsive.dart';
+import '../../shared/slot_picker.dart';
 import '../../shared/widgets.dart';
 
 class NewEnquiryPage extends ConsumerStatefulWidget {
@@ -26,6 +30,18 @@ class _NewEnquiryPageState extends ConsumerState<NewEnquiryPage> {
   bool _busy = false;
   bool _allowDuplicate = false;
   String? _error;
+  bool _bookVisit = false;
+  DateTime? _day;
+  TimeSlot? _slot;
+  List<TimeSlot> _slots = TimeSlot.defaults();
+
+  @override
+  void initState() {
+    super.initState();
+    ref.read(rabsMetaProvider.future).then((m) {
+      if (mounted) setState(() => _slots = ref.read(rabsRepoProvider).configuredSlots(m));
+    });
+  }
 
   @override
   void dispose() {
@@ -96,6 +112,10 @@ class _NewEnquiryPageState extends ConsumerState<NewEnquiryPage> {
   }
 
   Future<void> _submit() async {
+    if (_bookVisit && (_day == null || _slot == null)) {
+      setState(() => _error = 'Pick a day and a time for the visit, or switch the visit off.');
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -120,8 +140,17 @@ class _NewEnquiryPageState extends ConsumerState<NewEnquiryPage> {
       }
       final res = await dio.rabsPost('/enquiries', data: body) as Map;
       final jobId = res['job']?['id'] ?? res['id'];
+      var visitNote = '';
+      if (_bookVisit && jobId != null) {
+        try {
+          await ref.read(rabsRepoProvider).bookAppointment('$jobId', day: _day!, slot: _slot!);
+          visitNote = ' and visit booked';
+        } catch (e) {
+          visitNote = ' — but the visit could not be booked (${apiErrorMessage(e)}). Book it from the job.';
+        }
+      }
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enquiry created')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Enquiry created$visitNote')));
         if (jobId != null) {
           context.go('/staff/jobs/$jobId');
         } else {
@@ -148,8 +177,8 @@ class _NewEnquiryPageState extends ConsumerState<NewEnquiryPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('New enquiry')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
+      body: PageBody(
+        maxWidth: 720,
         children: [
           const GuideBanner(
             title: 'Start with a search',
@@ -208,6 +237,20 @@ class _NewEnquiryPageState extends ConsumerState<NewEnquiryPage> {
             ].map((s) => DropdownMenuItem(value: s, child: Text(s))).toList(),
             onChanged: (v) => setState(() => _source = v ?? 'Phone'),
           ),
+          const SizedBox(height: 6),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Book the visit now', style: TextStyle(fontWeight: FontWeight.w700)),
+            subtitle: const Text('Pick a day and time for the measure appointment'),
+            value: _bookVisit,
+            onChanged: (v) => setState(() => _bookVisit = v),
+          ),
+          if (_bookVisit) ...[
+            const SizedBox(height: 6),
+            DayStrip(selected: _day, onChanged: (d) => setState(() => _day = d), skipSundays: true),
+            const SizedBox(height: 10),
+            SlotPicker(slots: _slots, selectedId: _slot?.id, onChanged: (sl) => setState(() => _slot = sl)),
+          ],
           if (_allowDuplicate)
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,

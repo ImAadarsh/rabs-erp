@@ -4,12 +4,19 @@ import {
   RabsCustomer, RabsAppointment, RabsMeasurement, RabsRoom, RabsRoomAccessory, RabsProduct, RabsFile, RabsQuote, RabsQuoteLine,
   RabsMaterialItem, RabsBooking, RabsPayment, RabsInvoice, RabsVariation, RabsTimeline, RabsLabourRule
 } from '@entities/rabs/RabsEntities.js';
-import { Ctx, loadJob, recomputeJob, ensureStatuses, requireCap, isOfficeUser, todayISO, bad, s3Configured, refreshDateStatuses } from './rabsCore.js';
 import {
-  PROGRESS_STEPS, NEXT_ACTION_CODE, deriveWorkflowStatus, progressIndex, CAPABILITIES, ROOM_TYPES, LEAD_SOURCES, APPOINTMENT_PURPOSES, RABS_ROLES
+  Ctx, loadJob, recomputeJob, ensureStatuses, ensureRoomCategories, requireCap, isOfficeUser, isScopedFieldUser,
+  todayISO, bad, s3Configured, refreshDateStatuses, resolveMediaPolicy, evaluateJobMediaStatus
+} from './rabsCore.js';
+import {
+  PROGRESS_STEPS, NEXT_ACTION_CODE, deriveWorkflowStatus, progressIndex, CAPABILITIES, LEAD_SOURCES, APPOINTMENT_PURPOSES, RABS_ROLES,
+  DEFAULT_SLOT_CONFIG, DEFAULT_PRINT_DEFAULTS, DEFAULT_SHIPPING_OPTIONS
 } from './rabsWorkflow.js';
-import { customerAddress } from './rabsJobs.js';
-import { round2 } from './rabsCalc.js';
+import { customerAddress, decorateRoom } from './rabsJobs.js';
+import { decorateQuotePayload } from './rabsQuotes.js';
+import { round2, m2ToSqyd } from './rabsCalc.js';
+import { notifyChannelsStatus } from './rabsNotify.js';
+import { resolveLetterhead } from './rabsPdf.js';
 
 const repo = <T extends object>(e: new () => T) => AppDataSource.getRepository(e);
 
@@ -27,14 +34,22 @@ function stripMoney<T extends Record<string, any>>(obj: T, keys: string[]): T {
 }
 
 const COST_KEYS = ['costTotal', 'marginAmount', 'marginPercent', 'unitCost', 'lineCost'];
-const PRICE_KEYS = ['subtotal', 'discountAmount', 'discountValue', 'deliveryCharge', 'netTotal', 'vatAmount', 'total', 'depositRequired', 'unitPrice', 'lineTotal', 'sellPrice'];
+const PRICE_KEYS = [
+  'subtotal', 'discountAmount', 'discountValue', 'deliveryCharge', 'netTotal', 'vatAmount', 'total', 'totalAmount',
+  'paid', 'paidAmount', 'balance', 'balanceDue', 'depositRequired', 'depositMode', 'depositPercent', 'depositFixedAmount',
+  'shippingCost', 'unitPrice', 'lineTotal', 'sellPrice', 'paymentDueDate', 'acceptedQuoteId'
+];
+
+function firstNameOnly(fullName: string | null | undefined): string {
+  return String(fullName || '').trim().split(/\s+/)[0] || 'Customer';
+}
 
 export async function statusMap(orgId: string) {
   const statuses = await ensureStatuses(orgId);
   return new Map(statuses.map((s) => [s.code, s]));
 }
 
-/** Job page payload — everything attached to one job number. */
+/** Job page payload — everything attached to one job number. Strictly scoped for fitters/drivers. */
 export async function jobAggregate(ctx: Ctx, jobId: string) {
   await loadJob(ctx, jobId);
   const job = await recomputeJob(ctx, jobId);
@@ -76,31 +91,98 @@ export async function jobAggregate(ctx: Ctx, jobId: string) {
   });
   const st = statuses.get(job.status);
   const nextCode = NEXT_ACTION_CODE[job.status] ?? null;
-  const canPrice = ctx.caps.has('view_prices');
-  const canCost = ctx.caps.has('view_costs');
+
+  const scopedField = isScopedFieldUser(ctx);
+  const canPrice = !scopedField && ctx.caps.has('view_prices');
+  const canCost = !scopedField && ctx.caps.has('view_costs');
   const hideKeys = [...(canCost ? [] : COST_KEYS), ...(canPrice ? [] : PRICE_KEYS)];
   const clean = <T extends Record<string, any>>(o: T) => (hideKeys.length ? stripMoney(o, hideKeys) : o);
+
+  const effectiveAreaUnit = job.areaUnit || settings.defaultAreaUnit || 'm2';
+  const totalAreaM2 = round2(rooms.reduce((s, r) => s + Number(r.areaM2 || 0), 0));
+  const totalAreaSqyd = round2(rooms.reduce((s, r) => s + Number(r.areaSqyd || m2ToSqyd(r.areaM2 || 0)), 0));
 
   const roomsOut = rooms.map((r) => {
     const p = r.productId ? pmap.get(r.productId) : null;
     const roomLines = lines.filter((l) => l.roomId === r.id);
     return {
-      ...r,
+      ...decorateRoom(r),
       product: p ? { id: p.id, name: p.name, category: p.category, unit: p.unit, kind: p.kind, colour: p.colour } : null,
-      accessories: accs.filter((a) => a.roomId === r.id).map((a) => ({ productId: a.productId, qty: a.qty, name: pmap.get(a.productId)?.name ?? 'Accessory', unit: pmap.get(a.productId)?.unit ?? 'item' })),
+      accessories: accs.filter((a) => a.roomId === r.id).map((a) => ({
+        productId: a.productId,
+        qty: a.qty,
+        name: pmap.get(a.productId)?.name ?? 'Accessory',
+        unit: pmap.get(a.productId)?.unit ?? 'item'
+      })),
       photos: files.filter((f) => f.roomId === r.id),
-      subtotal: canPrice ? round2(roomLines.reduce((s, l) => s + l.lineTotal, 0)) : undefined
+      ...(canPrice ? { subtotal: round2(roomLines.reduce((s, l) => s + l.lineTotal, 0)) } : {})
     };
   });
 
+  const workItems = lines.map((l) => ({
+    id: l.id,
+    roomName: l.roomName,
+    type: l.lineType,
+    description: l.description,
+    qty: l.qty,
+    unit: l.unit,
+    ...(canPrice ? { unitPrice: l.unitPrice, lineTotal: l.lineTotal } : {})
+  }));
+
+  const mediaStatus = await evaluateJobMediaStatus(ctx.orgId, job, bookings);
+  const fullSiteAddress = job.siteAddress || customerAddress(customer);
+
+  const decoratedQuote =
+    !scopedField && current
+      ? await decorateQuotePayload(ctx, current, lines, job)
+      : null;
+
+  const jobOut = {
+    ...clean({
+      ...job,
+      areaUnit: effectiveAreaUnit,
+      totalAreaM2,
+      totalAreaSqyd,
+      sqm: totalAreaM2,
+      sqyd: totalAreaSqyd,
+      roomCount: rooms.length,
+      total: job.totalAmount,
+      paid: job.paidAmount,
+      balance: job.balanceDue
+    } as Record<string, any>),
+    surveyorName: job.surveyorUserId ? names.get(job.surveyorUserId) ?? null : null
+  };
+
+  const customerOut = scopedField
+    ? {
+        id: customer.id,
+        firstName: firstNameOnly(customer.name),
+        name: firstNameOnly(customer.name),
+        phone: customer.phone
+      }
+    : { ...customer, address: customerAddress(customer) };
+
+  const appointmentsOut = appointments.map((a) => ({
+    ...a,
+    ...(scopedField ? { customerNotes: null } : {}),
+    staffName: a.staffUserId ? names.get(a.staffUserId) ?? null : null
+  }));
+
+  const bookingsOut = bookings.map((b) => ({
+    ...b,
+    scheduledDate: typeof b.scheduledDate === 'string' ? b.scheduledDate : (b.scheduledDate as any),
+    staffName: b.staffUserId ? names.get(b.staffUserId) ?? null : null,
+    photos: files.filter((f) => f.bookingId === b.id && (f.kind === 'before' || f.kind === 'after')),
+    signatureUrl: files.find((f) => f.id === b.signatureFileId)?.url ?? null
+  }));
+
   return {
-    job: {
-      ...clean({ ...job, total: job.totalAmount, paid: job.paidAmount, balance: job.balanceDue } as Record<string, any>),
-      surveyorName: job.surveyorUserId ? names.get(job.surveyorUserId) ?? null : null
-    },
-    customer: { ...customer, address: customerAddress(customer) },
-    siteAddress: job.siteAddress || customerAddress(customer),
-    status: st ? { code: st.code, label: st.label, color: st.color, textColor: st.textColor } : { code: job.status, label: job.status, color: '#6B7280', textColor: '#fff' },
+    job: jobOut,
+    customer: customerOut,
+    siteAddress: fullSiteAddress,
+    status: st
+      ? { code: st.code, label: st.label, color: st.color, textColor: st.textColor }
+      : { code: job.status, label: job.status, color: '#4B5563', textColor: '#FFFFFF' },
     progress: {
       steps: PROGRESS_STEPS,
       index: progressIndex(wf, !!job.closedAt),
@@ -111,30 +193,70 @@ export async function jobAggregate(ctx: Ctx, jobId: string) {
       ? {
           total: job.totalAmount,
           depositRequired: job.depositRequired,
+          depositMode: job.depositMode || settings.depositMode || 'percent',
+          depositPercent: job.depositPercent ?? settings.depositPercent ?? 50,
+          depositFixedAmount: job.depositFixedAmount ?? settings.depositFixedAmount ?? 0,
           paid: job.paidAmount,
           balance: job.balanceDue,
           depositMet: job.depositRequired <= 0 || job.paidAmount + 0.005 >= job.depositRequired,
-          depositOutstanding: round2(Math.max(0, job.depositRequired - job.paidAmount))
+          depositOutstanding: round2(Math.max(0, job.depositRequired - job.paidAmount)),
+          shippingCost: Number(job.shippingCost || 0)
         }
       : null,
-    appointments: appointments.map((a) => ({ ...a, staffName: a.staffUserId ? names.get(a.staffUserId) ?? null : null })),
-    measurement: measurement ? { ...measurement, rooms: roomsOut } : null,
-    quotes: quotes.map((q) => clean({ id: q.id, quoteNumber: q.quoteNumber, version: q.version, status: q.status, total: q.total, createdAt: q.createdAt, sentAt: q.sentAt, acceptedAt: q.acceptedAt } as Record<string, any>)),
-    currentQuote: current ? { quote: clean(current as unknown as Record<string, any>), lines: lines.map((l) => clean(l as unknown as Record<string, any>)) } : null,
+    shipping: scopedField
+      ? {
+          requiresDelivery: job.requiresDelivery,
+          shippingMethod: job.shippingMethod,
+          shippingAddress: job.shippingAddress || fullSiteAddress,
+          shippingStatus: job.shippingStatus,
+          shippingNotes: job.shippingNotes
+        }
+      : {
+          requiresDelivery: job.requiresDelivery,
+          shippingMethod: job.shippingMethod,
+          shippingAddress: job.shippingAddress || fullSiteAddress,
+          shippingCost: Number(job.shippingCost || 0),
+          shippingCarrier: job.shippingCarrier,
+          shippingTrackingNumber: job.shippingTrackingNumber,
+          shippingStatus: job.shippingStatus,
+          shippedAt: job.shippedAt,
+          deliveredAt: job.deliveredAt,
+          shippingNotes: job.shippingNotes
+        },
+    mediaStatus,
+    workItems,
+    appointments: appointmentsOut,
+    measurement: measurement ? { ...measurement, totalAreaM2, totalAreaSqyd, sqm: totalAreaM2, sqyd: totalAreaSqyd, rooms: roomsOut } : null,
+    quotes: scopedField
+      ? []
+      : quotes.map((q) =>
+          clean({
+            id: q.id,
+            quoteNumber: q.quoteNumber,
+            version: q.version,
+            status: q.status,
+            total: q.total,
+            createdAt: q.createdAt,
+            sentAt: q.sentAt,
+            acceptedAt: q.acceptedAt
+          } as Record<string, any>)
+        ),
+    currentQuote: decoratedQuote
+      ? {
+          quote: clean(decoratedQuote.quote as Record<string, any>),
+          lines: decoratedQuote.lines.map((l) => clean(l as Record<string, any>))
+        }
+      : null,
     materials: materials.map((m) => ({ ...m, product: m.productId ? { name: pmap.get(m.productId)?.name, category: pmap.get(m.productId)?.category } : null })),
-    bookings: bookings.map((b) => ({
-      ...b,
-      scheduledDate: typeof b.scheduledDate === 'string' ? b.scheduledDate : (b.scheduledDate as any),
-      staffName: b.staffUserId ? names.get(b.staffUserId) ?? null : null,
-      photos: files.filter((f) => f.bookingId === b.id && (f.kind === 'before' || f.kind === 'after')),
-      signatureUrl: files.find((f) => f.id === b.signatureFileId)?.url ?? null
-    })),
+    bookings: bookingsOut,
     payments: canPrice ? payments.map((p) => ({ ...p, recordedByName: p.recordedBy ? names.get(p.recordedBy) ?? null : null })) : [],
-    invoice: canPrice ? invoice : invoice ? { id: invoice.id, invoiceNumber: invoice.invoiceNumber, status: invoice.status } : null,
-    variations: canPrice ? variations : variations.map((v) => ({ id: v.id, description: v.description, status: v.status })),
-    documents: files.filter((f) => f.kind === 'document' || f.kind === 'other'),
+    invoice: scopedField ? null : canPrice ? invoice : invoice ? { id: invoice.id, invoiceNumber: invoice.invoiceNumber, status: invoice.status } : null,
+    variations: scopedField ? [] : canPrice ? variations : variations.map((v) => ({ id: v.id, description: v.description, status: v.status })),
+    documents: scopedField ? [] : files.filter((f) => f.kind === 'document' || f.kind === 'other'),
     photoCount: files.filter((f) => f.kind !== 'signature' && f.kind !== 'document').length,
-    timeline: timeline.map((t) => ({ ...t, userName: t.userId ? names.get(t.userId) ?? null : null })),
+    timeline: timeline
+      .filter((t) => !scopedField || !['payment', 'quote', 'invoice'].includes(t.event))
+      .map((t) => ({ ...t, userName: t.userId ? names.get(t.userId) ?? null : null })),
     permissions: [...ctx.caps]
   };
 }
@@ -147,27 +269,47 @@ function pickBooking(bookings: RabsBooking[], type: 'fitting' | 'delivery') {
 // ---- Lists & search ----------------------------------------------------------------
 
 const JOB_SELECT = `
-  SELECT j.id, j.job_number jobNumber, j.status, j.title, j.total_amount total, j.balance_due balance, j.paid_amount paid,
+  SELECT j.id, j.job_number jobNumber, j.status, j.title, j.area_unit jobAreaUnit, j.total_amount total, j.balance_due balance, j.paid_amount paid,
          j.deposit_required depositRequired, j.materials_status materialsStatus, j.has_issue hasIssue, j.created_at createdAt, j.updated_at updatedAt,
          j.requires_fitting requiresFitting, j.requires_delivery requiresDelivery,
-         c.id customerId, c.name customerName, c.phone customerPhone, c.postcode, CONCAT_WS(', ', c.address_line1, c.city, c.postcode) address,
+         j.shipping_cost shippingCost, j.shipping_status shippingStatus, j.preferred_day preferredDay, j.preferred_slot preferredSlot,
+         c.id customerId, c.name customerName, c.phone customerPhone, c.postcode,
+         COALESCE(j.site_address, CONCAT_WS(', ', c.address_line1, c.city, c.postcode)) address,
          (SELECT MIN(a.scheduled_at) FROM rabs_appointments a WHERE a.job_id = j.id AND a.status = 'booked') nextAppointment,
          (SELECT DATE_FORMAT(MIN(b.scheduled_date), '%Y-%m-%d') FROM rabs_bookings b WHERE b.job_id = j.id AND b.status IN ('booked','in_progress')) nextBooking,
          (SELECT q.quote_number FROM rabs_quotes q WHERE q.job_id = j.id ORDER BY q.id DESC LIMIT 1) quoteNumber,
          (SELECT q.total FROM rabs_quotes q WHERE q.job_id = j.id ORDER BY q.id DESC LIMIT 1) quoteTotal,
-         (SELECT i.invoice_number FROM rabs_invoices i WHERE i.job_id = j.id LIMIT 1) invoiceNumber
+         (SELECT i.invoice_number FROM rabs_invoices i WHERE i.job_id = j.id LIMIT 1) invoiceNumber,
+         COALESCE((SELECT COUNT(*) FROM rabs_rooms r WHERE r.measurement_id = (SELECT m.id FROM rabs_measurements m WHERE m.job_id = j.id ORDER BY m.id DESC LIMIT 1)), 0) roomCount,
+         COALESCE((SELECT ROUND(SUM(r.area_m2), 2) FROM rabs_rooms r WHERE r.measurement_id = (SELECT m.id FROM rabs_measurements m WHERE m.job_id = j.id ORDER BY m.id DESC LIMIT 1)), 0) totalAreaM2,
+         COALESCE((SELECT ROUND(SUM(r.area_sqyd), 2) FROM rabs_rooms r WHERE r.measurement_id = (SELECT m.id FROM rabs_measurements m WHERE m.job_id = j.id ORDER BY m.id DESC LIMIT 1)), 0) totalAreaSqyd
     FROM rabs_jobs j
     JOIN rabs_customers c ON c.id = j.rabs_customer_id`;
 
 async function decorate(ctx: Ctx, rows: any[]) {
   const statuses = await statusMap(ctx.orgId);
-  const canPrice = ctx.caps.has('view_prices');
+  const scopedField = isScopedFieldUser(ctx);
+  const canPrice = !scopedField && ctx.caps.has('view_prices');
+  const defaultAreaUnit = ctx.settings.defaultAreaUnit || 'm2';
+
   return rows.map((r) => {
     const s = statuses.get(r.status);
+    const totalAreaM2 = round2(Number(r.totalAreaM2 || 0));
+    const totalAreaSqyd = round2(Number(r.totalAreaSqyd || (totalAreaM2 > 0 ? m2ToSqyd(totalAreaM2) : 0)));
+    const areaUnit = r.jobAreaUnit || defaultAreaUnit;
+
     const out: any = {
       ...r,
       id: String(r.id),
       customerId: String(r.customerId),
+      customerName: scopedField ? firstNameOnly(r.customerName) : r.customerName,
+      areaUnit,
+      totalAreaM2,
+      totalAreaSqyd,
+      sqm: totalAreaM2,
+      sqyd: totalAreaSqyd,
+      roomCount: Number(r.roomCount || 0),
+      shippingCost: Number(r.shippingCost || 0),
       total: Number(r.total),
       balance: Number(r.balance),
       paid: Number(r.paid),
@@ -177,11 +319,19 @@ async function decorate(ctx: Ctx, rows: any[]) {
       requiresFitting: !!r.requiresFitting,
       requiresDelivery: !!r.requiresDelivery,
       statusLabel: s?.label ?? r.status,
-      statusColor: s?.color ?? '#6B7280',
+      statusColor: s?.color ?? '#4B5563',
       statusTextColor: s?.textColor ?? '#FFFFFF',
+      color: s?.color ?? '#4B5563',
+      textColor: s?.textColor ?? '#FFFFFF',
       nextActionLabel: s?.nextActionLabel ?? null
     };
-    if (!canPrice) for (const k of ['total', 'balance', 'paid', 'depositRequired', 'quoteTotal']) delete out[k];
+    delete out.jobAreaUnit;
+    if (!canPrice) {
+      for (const k of ['total', 'balance', 'paid', 'depositRequired', 'quoteTotal', 'shippingCost']) delete out[k];
+    }
+    if (scopedField) {
+      for (const k of ['quoteNumber', 'invoiceNumber']) delete out[k];
+    }
     return out;
   });
 }
@@ -243,17 +393,18 @@ export async function dashboard(ctx: Ctx) {
   const today = todayISO();
   const office = isOfficeUser(ctx);
   const counts: Array<{ status: string; n: number; value: number }> = office
-    ? await AppDataSource.query("SELECT status, COUNT(*) n, COALESCE(SUM(total_amount),0) value FROM rabs_jobs WHERE organization_id = ? GROUP BY status", [ctx.orgId])
+    ? await AppDataSource.query('SELECT status, COUNT(*) n, COALESCE(SUM(total_amount),0) value FROM rabs_jobs WHERE organization_id = ? GROUP BY status', [ctx.orgId])
     : [];
   const cmap = new Map(counts.map((c) => [c.status, c]));
-  const canPrice = ctx.caps.has('view_prices');
+  const canPrice = office && ctx.caps.has('view_prices');
   const byStatus = statuses.filter((s) => s.isActive).map((s) => ({
     code: s.code, label: s.label, color: s.color, textColor: s.textColor, nextActionLabel: s.nextActionLabel,
     count: Number(cmap.get(s.code)?.n || 0), ...(canPrice ? { value: Number(cmap.get(s.code)?.value || 0) } : {})
   }));
   const appointmentsToday = ctx.caps.has('appointments')
     ? await AppDataSource.query(
-        `SELECT a.id, a.job_id jobId, a.scheduled_at scheduledAt, a.purpose, j.job_number jobNumber, c.name customerName, c.phone customerPhone,
+        `SELECT a.id, a.job_id jobId, a.scheduled_at scheduledAt, a.preferred_slot preferredSlot, a.slot, a.visit_stage visitStage,
+                a.purpose, j.job_number jobNumber, c.name customerName, c.phone customerPhone,
                 CONCAT_WS(', ', c.address_line1, c.postcode) address, TRIM(CONCAT(COALESCE(u.first_name,''),' ',COALESCE(u.last_name,''))) staffName
            FROM rabs_appointments a JOIN rabs_jobs j ON j.id = a.job_id JOIN rabs_customers c ON c.id = j.rabs_customer_id LEFT JOIN users u ON u.id = a.staff_user_id
           WHERE a.organization_id = ? AND a.status = 'booked' AND DATE(a.scheduled_at) = ? ORDER BY a.scheduled_at`,
@@ -262,17 +413,18 @@ export async function dashboard(ctx: Ctx) {
     : [];
   const workToday = office
     ? await AppDataSource.query(
-        `SELECT b.id, b.job_id jobId, b.type, b.slot, b.status, j.job_number jobNumber, c.name customerName, CONCAT_WS(', ', c.address_line1, c.postcode) address,
+        `SELECT b.id, b.job_id jobId, b.type, b.slot, b.start_time startTime, b.end_time endTime, b.estimated_duration_hours estimatedDurationHours,
+                b.status, j.job_number jobNumber, c.name customerName, CONCAT_WS(', ', c.address_line1, c.postcode) address,
                 TRIM(CONCAT(COALESCE(u.first_name,''),' ',COALESCE(u.last_name,''))) staffName
            FROM rabs_bookings b JOIN rabs_jobs j ON j.id = b.job_id JOIN rabs_customers c ON c.id = j.rabs_customer_id LEFT JOIN users u ON u.id = b.staff_user_id
-          WHERE b.organization_id = ? AND b.scheduled_date = ? AND b.status <> 'cancelled' ORDER BY b.slot`,
+          WHERE b.organization_id = ? AND b.scheduled_date = ? AND b.status <> 'cancelled' ORDER BY b.start_time, b.slot`,
         [ctx.orgId, today]
       )
     : [];
   let outstanding = null;
-  if (canPrice && office) {
+  if (canPrice) {
     const [o] = await AppDataSource.query(
-      "SELECT COUNT(*) n, COALESCE(SUM(balance_due),0) total FROM rabs_jobs WHERE organization_id = ? AND converted_at IS NOT NULL AND closed_at IS NULL AND balance_due > 0",
+      'SELECT COUNT(*) n, COALESCE(SUM(balance_due),0) total FROM rabs_jobs WHERE organization_id = ? AND converted_at IS NOT NULL AND closed_at IS NULL AND balance_due > 0',
       [ctx.orgId]
     );
     outstanding = { jobs: Number(o.n), total: Number(o.total) };
@@ -386,17 +538,29 @@ export async function reportSchedule(ctx: Ctx, from?: string, to?: string) {
   requireCap(ctx, 'reports', 'bookings', 'fieldwork');
   const f = from && /^\d{4}-\d{2}-\d{2}$/.test(from) ? from : todayISO();
   const t = to && /^\d{4}-\d{2}-\d{2}$/.test(to) ? to : new Date(Date.now() + 13 * 86400000).toISOString().slice(0, 10);
-  const staffFilter = isOfficeUser(ctx) ? '' : ' AND b.staff_user_id = ?';
+  const office = isOfficeUser(ctx);
+  const staffFilter = office ? '' : ' AND b.staff_user_id = ?';
   const rows = await AppDataSource.query(
-    `SELECT b.id, b.job_id jobId, b.type, DATE_FORMAT(b.scheduled_date, '%Y-%m-%d') scheduledDate, b.slot, b.status, b.staff_user_id staffUserId,
+    `SELECT b.id, b.job_id jobId, b.type, DATE_FORMAT(b.scheduled_date, '%Y-%m-%d') scheduledDate, b.slot,
+            b.start_time startTime, b.end_time endTime, b.estimated_duration_hours estimatedDurationHours,
+            b.customer_availability customerAvailability, b.status, b.staff_user_id staffUserId,
             TRIM(CONCAT(COALESCE(u.first_name,''),' ',COALESCE(u.last_name,''))) staffName,
-            j.job_number jobNumber, c.name customerName, c.phone customerPhone, CONCAT_WS(', ', c.address_line1, c.city, c.postcode) address
+            j.job_number jobNumber, c.name customerName, c.phone customerPhone,
+            COALESCE(j.site_address, CONCAT_WS(', ', c.address_line1, c.city, c.postcode)) address
        FROM rabs_bookings b JOIN rabs_jobs j ON j.id = b.job_id JOIN rabs_customers c ON c.id = j.rabs_customer_id LEFT JOIN users u ON u.id = b.staff_user_id
       WHERE b.organization_id = ? AND b.status <> 'cancelled' AND b.scheduled_date BETWEEN ? AND ?${staffFilter}
-      ORDER BY b.scheduled_date, staffName, b.slot`,
-    isOfficeUser(ctx) ? [ctx.orgId, f, t] : [ctx.orgId, f, t, ctx.userId]
+      ORDER BY b.scheduled_date, staffName, b.start_time, b.slot`,
+    office ? [ctx.orgId, f, t] : [ctx.orgId, f, t, ctx.userId]
   );
-  return { from: f, to: t, data: rows.map((r: any) => ({ ...r, scheduledDate: typeof r.scheduledDate === 'string' ? r.scheduledDate : dateStr(r.scheduledDate) })) };
+  return {
+    from: f,
+    to: t,
+    data: rows.map((r: any) => ({
+      ...r,
+      customerName: office ? r.customerName : firstNameOnly(r.customerName),
+      scheduledDate: typeof r.scheduledDate === 'string' ? r.scheduledDate : dateStr(r.scheduledDate)
+    }))
+  };
 }
 
 function dateStr(d: Date) {
@@ -419,44 +583,66 @@ export async function reportPurchasing(ctx: Ctx) {
 // ---- Meta for the UI -------------------------------------------------------------------------
 
 export async function meta(ctx: Ctx) {
-  const statuses = await ensureStatuses(ctx.orgId);
-  const canPrice = ctx.caps.has('view_prices');
-  const canCost = ctx.caps.has('view_costs');
-  const products = await repo(RabsProduct).find({ where: { organizationId: ctx.orgId, isActive: true }, order: { kind: 'ASC', category: 'ASC', sortOrder: 'ASC', name: 'ASC' } });
+  const [statuses, roomCategories] = await Promise.all([
+    ensureStatuses(ctx.orgId),
+    ensureRoomCategories(ctx.orgId)
+  ]);
+  const scopedField = isScopedFieldUser(ctx);
+  const canPrice = !scopedField && ctx.caps.has('view_prices');
+  const canCost = !scopedField && ctx.caps.has('view_costs');
+  const products = await repo(RabsProduct).find({
+    where: { organizationId: ctx.orgId, isActive: true },
+    order: { kind: 'ASC', category: 'ASC', sortOrder: 'ASC', name: 'ASC' }
+  });
   const labour = canPrice ? await repo(RabsLabourRule).find({ where: { organizationId: ctx.orgId, isActive: true } }) : [];
   const staff = await staffList(ctx.orgId);
   const s = ctx.settings;
+  const activeCats = roomCategories.filter((c) => c.isActive);
+
+  const mapProd = (p: RabsProduct) => {
+    const o: any = { ...p };
+    if (p.kind === 'accessory' && canPrice) o.defaultPrice = p.sellPrice;
+    if (!canCost) delete o.costPrice;
+    if (!canPrice) {
+      delete o.sellPrice;
+      delete o.minSellPrice;
+    }
+    return o;
+  };
+
   return {
-    me: { id: ctx.userId, roles: ctx.roles, permissions: [...ctx.caps] },
+    me: { id: ctx.userId, roles: ctx.roles, permissions: [...ctx.caps], isFieldScoped: scopedField },
     statuses,
     progressSteps: PROGRESS_STEPS,
-    products: products.map((p) => {
-      const o: any = { ...p };
-      if (!canCost) delete o.costPrice;
-      if (!canPrice) {
-        delete o.sellPrice;
-        delete o.minSellPrice;
-      }
-      return o;
-    }),
+    products: products.map(mapProd),
+    accessories: products.filter((p) => p.kind === 'accessory').map(mapProd),
     categories: [...new Set(products.filter((p) => p.kind !== 'accessory').map((p) => p.category))],
+    roomCategories: activeCats,
+    roomTypes: activeCats.map((c) => c.name),
     labourRules: labour.map((l) => (canCost ? l : { ...l, costRate: undefined })),
     staff,
-    roomTypes: ROOM_TYPES,
     leadSources: LEAD_SOURCES,
     appointmentPurposes: APPOINTMENT_PURPOSES,
     capabilities: CAPABILITIES,
     rabsRoles: RABS_ROLES,
+    notifyChannels: notifyChannelsStatus(),
     settings: {
       vatRate: s.vatRate,
       depositMode: s.depositMode,
       depositPercent: s.depositPercent,
+      depositFixedAmount: s.depositFixedAmount,
       defaultDeliveryCharge: s.defaultDeliveryCharge,
+      defaultAreaUnit: s.defaultAreaUnit || 'm2',
       quoteValidityDays: s.quoteValidityDays,
       documentFooter: s.documentFooter,
       quoteTerms: s.quoteTerms,
       companyDetails: s.companyDetails,
-      autoCloseWhenPaid: s.autoCloseWhenPaid
+      autoCloseWhenPaid: s.autoCloseWhenPaid,
+      mediaPolicy: resolveMediaPolicy(s),
+      appointmentSlots: { ...DEFAULT_SLOT_CONFIG, ...(s.appointmentSlots || {}) },
+      printDefaults: { ...DEFAULT_PRINT_DEFAULTS, ...(s.printDefaults || {}) },
+      shippingOptions: s.shippingOptions?.length ? s.shippingOptions : DEFAULT_SHIPPING_OPTIONS,
+      letterhead: resolveLetterhead(s)
     },
     storage: s3Configured() ? 's3' : 'local',
     today: todayISO()

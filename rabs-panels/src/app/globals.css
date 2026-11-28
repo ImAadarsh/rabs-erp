@@ -75,6 +75,25 @@
   body {
     @apply bg-background text-foreground antialiased font-sans;
   }
+  /* Labels default to inline, which made stacked field labels sit on top of (or overlap) their
+     inputs inside modals when they wrap. Block + utility classes (flex, inline-flex…) still win. */
+  label {
+    display: block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  /* Inputs/selects/textareas never overflow their container (grid children need min-w-0). */
+  input,
+  select,
+  textarea {
+    max-width: 100%;
+  }
+}
+
+/* Modals: grid children must be able to shrink so long labels wrap instead of overlapping neighbours. */
+[role='dialog'] .grid > *,
+.rabs-modal .grid > * {
+  min-width: 0;
 }
 
 .app-surface {

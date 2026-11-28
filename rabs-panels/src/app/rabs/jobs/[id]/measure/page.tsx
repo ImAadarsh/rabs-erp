@@ -6,16 +6,17 @@ import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { ArrowLeft, Camera, ImagePlus, Lock, Pencil, Phone, Plus, Trash2 } from 'lucide-react';
-import { useRabs } from '@/components/rabs/shell';
+import { useAreaUnit, useRabs } from '@/components/rabs/shell';
 import { Btn, Card, Empty, Field, Modal, Spinner, StatusBadge, textareaCls } from '@/components/rabs/ui';
 import { RoomEditor, draftHasContent, roomDraftKey } from '@/components/rabs/room-editor';
 import { Thumbs } from '@/components/rabs/thumbs';
-import { rabs, errMsg, gbp, num, UNIT_LABEL } from '@/lib/rabs-api';
+import { rabs, errMsg, gbp, num, areaText, areaBoth, UNIT_LABEL } from '@/lib/rabs-api';
 
 export default function MeasurePage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const { can } = useRabs();
+  const defaultUnit = useAreaUnit();
   const [agg, setAgg] = useState<any>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<any | 'new' | null>(null);
@@ -75,7 +76,9 @@ export default function MeasurePage() {
   const locked = !!job.acceptedQuoteId;
   const rooms: any[] = measurement?.rooms || [];
   const missingProduct = rooms.some((r) => !r.productId);
+  const unit = agg?.job?.areaUnit || defaultUnit;
   const totalArea = rooms.reduce((s, r) => s + (r.areaM2 || 0), 0);
+  const totalSqyd = rooms.reduce((s, r) => s + (r.areaSqyd || 0), 0);
   const draftKey = `rabs_room_draft_${id}`;
   void draftTick;
   const pendingDraft: { label: string; room: any | 'new' } | null =
@@ -182,7 +185,7 @@ export default function MeasurePage() {
       )}
 
       <Card
-        title={`Rooms (${rooms.length})${totalArea ? ` · ${num(totalArea)} m² total` : ''}`}
+        title={`Rooms (${rooms.length})${totalArea ? ` · ${areaText(totalArea, totalSqyd || undefined, unit)} total` : ''}`}
         actions={
           !locked && can('measure') ? (
             <Btn size="sm" icon={<Plus size={14} />} onClick={openNew}>
@@ -211,7 +214,7 @@ export default function MeasurePage() {
                       {r.areaM2 > 0 ? (
                         <>
                           {r.unitInput === 'ftin' ? `${r.lengthFt}′${r.lengthIn ? ` ${num(r.lengthIn)}″` : ''} × ${r.widthFt}′${r.widthIn ? ` ${num(r.widthIn)}″` : ''} · ` : ''}
-                          {num(r.lengthM)} × {num(r.widthM)} m · <b className="text-foreground">{num(r.areaM2)} m²</b> · {num(r.areaSqyd)} sq yd
+                          {num(r.lengthM)} × {num(r.widthM)} m · <b className="text-foreground">{areaBoth(r.areaM2, r.areaSqyd, unit)}</b>
                         </>
                       ) : (
                         'No floor area (item)'
