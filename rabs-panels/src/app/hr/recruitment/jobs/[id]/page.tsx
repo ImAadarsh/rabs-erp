@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ColumnDef } from '@tanstack/react-table';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { RichDataTable } from '@/components/rich-data-table';
 import { useSession } from '@/hooks/use-session';
@@ -134,8 +133,7 @@ export default function JobPostingDetailPage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col min-w-0 lg:ml-[280px]">
+      <div className="flex flex-col min-w-0 app-main">
         <Header title="HR · Job posting" />
         <main className="p-6 md:p-8 space-y-6">
           <Link href="/hr/recruitment" className="inline-flex items-center gap-1.5 text-sm text-brand hover:underline">

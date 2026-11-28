@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { useSession } from '@/hooks/use-session';
 import { useRoleCheck } from '@/hooks/use-role-check';
@@ -12,6 +11,7 @@ import {
 } from '@/lib/api';
 import { employeeName, formatDate, hrApiError, isApiMissing, statusBadgeClass } from '@/lib/hr-utils';
 import { HrModal, HrField, HrModalActions, hrInputClass } from '@/components/hr/hr-modal';
+import { SearchableSelect } from '@/components/searchable-select';
 import { toast } from 'sonner';
 import { AlertTriangle, CheckSquare, ClipboardList, Plus } from 'lucide-react';
 
@@ -132,8 +132,7 @@ export default function OnboardingPage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col min-w-0 lg:ml-[280px]">
+      <div className="flex flex-col min-w-0 app-main">
         <Header title="HR · Onboarding" />
         <main className="p-6 md:p-8 space-y-6">
           {apiMissing && (
@@ -149,16 +148,12 @@ export default function OnboardingPage() {
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="space-y-1.5 min-w-[240px]">
               <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-[0.14em]">Employee</label>
-              <select
-                className="flex h-11 w-full rounded-xl border border-border/80 bg-background px-3.5 text-sm"
-                value={employeeId}
-                onChange={(e) => setEmployeeId(e.target.value)}
-              >
-                <option value="">Select…</option>
-                {employees.map((e) => (
-                  <option key={e.id} value={e.id}>{employeeName(e)}</option>
-                ))}
-              </select>
+              <SearchableSelect
+                value={employeeId == null ? '' : String(employeeId)}
+                onChange={(v: string) => setEmployeeId(v)}
+                options={employees.map((e) => ({ value: String(e.id), label: `${employeeName(e)}` }))}
+                emptyLabel="Select…"
+              />
             </div>
             <div className="flex flex-wrap gap-2">
               <button

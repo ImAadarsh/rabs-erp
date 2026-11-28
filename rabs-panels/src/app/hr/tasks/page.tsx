@@ -1,11 +1,11 @@
 'use client';
 import { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { listTasks, createTask, updateTask, deleteTask, listUserOptions, listBusinessUnits, listLocations } from '@/lib/api';
 import { toast } from 'sonner';
 import { RichDataTable } from '@/components/rich-data-table';
+import { SearchableSelect } from '@/components/searchable-select';
 import { useSession } from '@/hooks/use-session';
 import { useRoleCheck } from '@/hooks/use-role-check';
 import { ColumnDef } from '@tanstack/react-table';
@@ -224,8 +224,7 @@ export default function TasksPage() {
   if (!hydrated || loading) {
     return (
       <div className="min-h-screen app-surface">
-        <Sidebar />
-        <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+        <div className="flex flex-col app-main">
           <Header title="HR · Tasks" />
           <main className="flex-1 overflow-auto p-4 md:p-6">
             <div className="flex items-center justify-center h-full">
@@ -240,8 +239,7 @@ export default function TasksPage() {
   if (!hasAccess) {
     return (
       <div className="min-h-screen app-surface">
-        <Sidebar />
-        <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+        <div className="flex flex-col app-main">
           <Header title="HR · Tasks" />
           <main className="flex-1 overflow-auto p-4 md:p-6">
             <div className="flex items-center justify-center h-full">
@@ -258,8 +256,7 @@ export default function TasksPage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+      <div className="flex flex-col app-main">
         <Header title="HR · Tasks" />
         <main className="flex-1 overflow-auto p-4 md:p-6">
           <div className="space-y-6">
@@ -341,16 +338,12 @@ export default function TasksPage() {
                     </div>
                     <div>
                       <label className="block text-sm font-medium mb-1">Assigned To</label>
-                      <select
-                        value={form.assignedTo}
-                        onChange={(e) => setForm({ ...form, assignedTo: e.target.value })}
-                        className="w-full px-3 py-2 border border-border rounded-lg bg-background"
-                      >
-                        <option value="">None</option>
-                        {users.map(u => (
-                          <option key={u.id} value={u.id}>{u.email}</option>
-                        ))}
-                      </select>
+                      <SearchableSelect
+                        value={form.assignedTo == null ? '' : String(form.assignedTo)}
+                        onChange={(v: string) => setForm({ ...form, assignedTo: v })}
+                        options={users.map((u) => ({ value: String(u.id), label: `${u.email}` }))}
+                        emptyLabel="None"
+                      />
                     </div>
                     <div>
                       <label className="block text-sm font-medium mb-1">Due Date</label>

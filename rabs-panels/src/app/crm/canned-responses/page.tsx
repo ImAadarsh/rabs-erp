@@ -2,7 +2,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { getSession } from '@/lib/auth';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { listCannedResponses, createCannedResponse, updateCannedResponse, deleteCannedResponse } from '@/lib/api';
 import { RichDataTable } from '@/components/rich-data-table';
@@ -180,8 +179,7 @@ export default function CannedResponsesPage() {
 
     return (
         <div className="min-h-screen app-surface">
-            <Sidebar />
-            <div className="flex flex-col min-w-0 lg:ml-[280px]">
+            <div className="flex flex-col min-w-0 app-main">
                 <Header
                     title="Canned Responses"
                     actions={canCreate ? [{ label: 'Create Template', onClick: openCreate, icon: <Plus size={18} /> }] : []}

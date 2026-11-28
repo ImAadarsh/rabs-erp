@@ -1,13 +1,13 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { useSession } from '@/hooks/use-session';
 import { useRoleCheck } from '@/hooks/use-role-check';
 import { listPensions, upsertPension, listEmployees } from '@/lib/api';
 import { employeeName, formatDate, hrApiError, isApiMissing, statusBadgeClass } from '@/lib/hr-utils';
 import { HrModal, HrField, HrModalActions, hrInputClass } from '@/components/hr/hr-modal';
+import { SearchableSelect } from '@/components/searchable-select';
 import { toast } from 'sonner';
 import { AlertTriangle, PiggyBank, Plus } from 'lucide-react';
 
@@ -110,8 +110,7 @@ export default function PensionPage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col min-w-0 lg:ml-[280px]">
+      <div className="flex flex-col min-w-0 app-main">
         <Header title="HR · Pension" />
         <main className="p-6 md:p-8 space-y-6">
           {apiMissing && (
@@ -174,10 +173,13 @@ export default function PensionPage() {
       <HrModal open={open} onClose={() => setOpen(false)} title="Pension enrolment" icon={PiggyBank}>
         <form onSubmit={onSave} className="space-y-4">
           <HrField label="Employee">
-            <select className={hrInputClass} required value={form.employeeId} onChange={(e) => setForm({ ...form, employeeId: e.target.value })}>
-              <option value="">Select…</option>
-              {employees.map((e) => <option key={e.id} value={e.id}>{employeeName(e)}</option>)}
-            </select>
+            <SearchableSelect
+              value={form.employeeId == null ? '' : String(form.employeeId)}
+              onChange={(v: string) => setForm({ ...form, employeeId: v })}
+              options={employees.map((e) => ({ value: String(e.id), label: `${employeeName(e)}` }))}
+              emptyLabel="Select…"
+              required
+            />
           </HrField>
           <HrField label="Scheme"><input className={hrInputClass} value={form.schemeName} onChange={(e) => setForm({ ...form, schemeName: e.target.value })} /></HrField>
           <div className="grid grid-cols-2 gap-3">

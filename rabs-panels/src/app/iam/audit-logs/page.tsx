@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { listAuditLogs } from '@/lib/api';
 import { toast } from 'sonner';
@@ -38,14 +37,23 @@ export default function AuditLogsPage() {
   const router = useRouter();
   const { session, hydrated } = useSession();
   const { hasAccess } = useRoleCheck(['ADMIN', 'SUPER_ADMIN']);
+  const PAGE_SIZE = 100;
   const [loading, setLoading] = useState(true);
   const [items, setItems] = useState<AuditLog[]>([]);
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
 
-  async function loadLogs(from = fromDate, to = toDate) {
-    const res = await listAuditLogs(500, { from: from || undefined, to: to || undefined });
+  async function loadLogs(opts?: { from?: string; to?: string; page?: number }) {
+    const from = opts?.from ?? fromDate;
+    const to = opts?.to ?? toDate;
+    const pageIdx = opts?.page ?? page;
+    const res = await listAuditLogs(PAGE_SIZE, {
+      offset: pageIdx * PAGE_SIZE,
+      from: from || undefined,
+      to: to || undefined
+    });
     setItems(res.data);
     setTotal(res.total ?? res.data.length);
   }
@@ -58,7 +66,8 @@ export default function AuditLogsPage() {
     }
     (async () => {
       try {
-        await loadLogs();
+        await loadLogs({ page: 0 });
+        setPage(0);
       } catch {
         toast.error('Failed to load audit logs');
       } finally {
@@ -179,8 +188,7 @@ export default function AuditLogsPage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+      <div className="flex flex-col app-main">
         <Header title="IAM · Audit Logs" />
         <main className="flex-1 overflow-auto p-4 md:p-6 space-y-6">
           <div className="flex items-center justify-between mb-4 gap-4 flex-wrap">
@@ -188,7 +196,8 @@ export default function AuditLogsPage() {
               <h2 className="text-2xl font-bold tracking-tight">Audit Logs</h2>
               <p className="text-muted-foreground">
                 Every sign-in, create, update and delete is stored in the audit_logs database table (not only today).
-                Use the date range to load previous days. {total ? `${total} matching rows.` : ''}
+                Use the date range and pagination to browse the full history.
+                {total ? ` ${total.toLocaleString()} matching rows.` : ''}
               </p>
             </div>
             <div className="flex flex-wrap items-end gap-2">
@@ -206,7 +215,8 @@ export default function AuditLogsPage() {
                 onClick={async () => {
                   setLoading(true);
                   try {
-                    await loadLogs();
+                    setPage(0);
+                    await loadLogs({ page: 0 });
                   } catch {
                     toast.error('Failed to load audit logs');
                   } finally {
@@ -220,15 +230,64 @@ export default function AuditLogsPage() {
           </div>
 
           {loading ? (
-            <div className="p-8 text-center rounded-2xl border border-border bg-card/50 animate-pulse">
+            <div className="p-8 text-center rounded-2xl border border-border bg-card animate-pulse">
               Loading logs...
             </div>
           ) : (
-            <RichDataTable
-              columns={columns}
-              data={items}
-              searchPlaceholder="Search logs..."
-            />
+            <>
+              <RichDataTable
+                columns={columns}
+                data={items}
+                searchPlaceholder="Search logs on this page..."
+              />
+              {total > PAGE_SIZE && (
+                <div className="flex items-center justify-between gap-3 pt-2">
+                  <p className="text-sm text-muted-foreground">
+                    Showing {page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, total)} of {total.toLocaleString()}
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      disabled={page <= 0 || loading}
+                      onClick={async () => {
+                        const next = Math.max(0, page - 1);
+                        setLoading(true);
+                        try {
+                          setPage(next);
+                          await loadLogs({ page: next });
+                        } catch {
+                          toast.error('Failed to load audit logs');
+                        } finally {
+                          setLoading(false);
+                        }
+                      }}
+                    >
+                      Previous
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-outline"
+                      disabled={(page + 1) * PAGE_SIZE >= total || loading}
+                      onClick={async () => {
+                        const next = page + 1;
+                        setLoading(true);
+                        try {
+                          setPage(next);
+                          await loadLogs({ page: next });
+                        } catch {
+                          toast.error('Failed to load audit logs');
+                        } finally {
+                          setLoading(false);
+                        }
+                      }}
+                    >
+                      Next
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </main>
       </div>

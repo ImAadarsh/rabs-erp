@@ -1,15 +1,15 @@
 'use client';
 import { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
-import { listApiKeys, createApiKey, deleteApiKey, listOrganizations } from '@/lib/api';
+import { listApiKeys, createApiKey, updateApiKey, deleteApiKey, listOrganizations } from '@/lib/api';
 import { toast } from 'sonner';
 import { RichDataTable } from '@/components/rich-data-table';
 import { useSession } from '@/hooks/use-session';
 import { useRoleCheck } from '@/hooks/use-role-check';
 import { ColumnDef } from '@tanstack/react-table';
-import { MoreHorizontal, Key, Plus, X, Copy, Trash2, Eye, EyeOff, Check } from 'lucide-react';
+import { Key, Plus, X, Copy, Trash2, Eye, EyeOff, Check, Pencil } from 'lucide-react';
+import { SearchableSelect } from '@/components/searchable-select';
 
 type ApiKey = {
   id: string;
@@ -34,24 +34,14 @@ const DEFAULT_SCOPES = [
   'write:users',
   'read:orders',
   'write:orders',
-  'read:inventory',
-  'write:inventory',
-  'read:products',
-  'write:products',
-  'read:finance',
-  'write:finance',
   'read:crm',
   'write:crm',
   'read:hr',
   'write:hr',
   'read:marketing',
   'write:marketing',
-  'read:analytics',
-  'read:b2b',
-  'write:b2b',
-  'read:fulfillment',
-  'write:fulfillment',
-  'read:pos',
+  'read:rabs',
+  'write:rabs',
   'admin:all'
 ];
 
@@ -72,8 +62,14 @@ function ScopesInput({
   }
 
   function addDraft() {
-    const parts = draft.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean);
+    const parts = draft.split(/[\s,]+/).map((s) => s.trim().toLowerCase()).filter(Boolean);
     if (parts.length === 0) return;
+    const scopeRe = /^(admin:all|(read|write):[a-z][a-z0-9_]*)$/;
+    const bad = parts.filter((s) => !scopeRe.test(s));
+    if (bad.length) {
+      toast.error(`Invalid scope(s): ${bad.join(', ')}. Use admin:all or read:<module> / write:<module> (e.g. read:crm).`);
+      return;
+    }
     onChange(Array.from(new Set([...value, ...parts])));
     setDraft('');
   }
@@ -156,19 +152,16 @@ export default function ApiKeysPage() {
   const [confirmDel, setConfirmDel] = useState<ApiKey | null>(null);
   const [showFullKey, setShowFullKey] = useState(false);
 
-  const availableScopes = [
-    'read:users',
-    'write:users',
-    'read:orders',
-    'write:orders',
-    'read:inventory',
-    'write:inventory',
-    'read:products',
-    'write:products',
-    'read:finance',
-    'write:finance',
-    'admin:all'
-  ];
+  const [editingKey, setEditingKey] = useState<ApiKey | null>(null);
+  const [editScopes, setEditScopes] = useState<string[]>([]);
+
+  const availableScopes = useMemo(
+    () =>
+      Array.from(
+        new Set([...DEFAULT_SCOPES, ...items.flatMap((k) => (Array.isArray(k.scopes) ? k.scopes : []))])
+      ),
+    [items]
+  );
 
   useEffect(() => {
     if (!hydrated || !hasAccess) return;
@@ -248,13 +241,16 @@ export default function ApiKeysPage() {
     }
   }
 
-  function toggleScope(scope: string) {
-    setForm(prev => ({
-      ...prev,
-      scopes: prev.scopes.includes(scope)
-        ? prev.scopes.filter(s => s !== scope)
-        : [...prev.scopes, scope]
-    }));
+  async function onSaveScopes() {
+    if (!editingKey) return;
+    try {
+      await updateApiKey(editingKey.id, { scopes: editScopes });
+      setEditingKey(null);
+      await loadData();
+      toast.success('API key scopes updated');
+    } catch (error: any) {
+      toast.error(error?.response?.data?.error?.message || 'Failed to update API key');
+    }
   }
 
   const columns: ColumnDef<ApiKey>[] = useMemo(() => [
@@ -357,6 +353,16 @@ export default function ApiKeysPage() {
       cell: ({ row }) => (
         <div className="flex items-center gap-2">
           <button
+            onClick={() => {
+              setEditingKey(row.original);
+              setEditScopes(Array.isArray(row.original.scopes) ? row.original.scopes : []);
+            }}
+            className="p-2 hover:bg-muted text-muted-foreground hover:text-primary rounded-lg transition-colors"
+            title="Edit scopes"
+          >
+            <Pencil size={16} />
+          </button>
+          <button
             onClick={() => setConfirmDel(row.original)}
             className="p-2 hover:bg-destructive/10 text-destructive rounded-lg transition-colors"
             title="Delete"
@@ -372,8 +378,7 @@ export default function ApiKeysPage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col lg:ml-[280px]">
+      <div className="flex flex-col app-main">
         <Header title="IAM · API Keys" />
         <main className="p-4 md:p-6 space-y-6">
           {/* Header Actions */}
@@ -386,12 +391,15 @@ export default function ApiKeysPage() {
               <p className="text-xs text-muted-foreground mt-1 max-w-3xl">
                 Send the key as <code className="font-mono">Authorization: Bearer zk_…</code> or <code className="font-mono">X-Api-Key: zk_…</code>.
                 Scopes are <code className="font-mono">read:&lt;module&gt;</code> / <code className="font-mono">write:&lt;module&gt;</code> (write includes read;
-                modules: orders, inventory, products, finance, crm, hr, marketing, analytics, b2b, fulfillment, pos, users) or <code className="font-mono">admin:all</code>.
+                modules: crm, hr, marketing, orders, rabs, users) or <code className="font-mono">admin:all</code>.
                 A key acts for the organisation it belongs to; requests outside its scopes get 403.
               </p>
             </div>
             <button
-              onClick={() => setShowCreate(true)}
+              onClick={() => {
+                setForm(prev => ({ name: '', organizationId: prev.organizationId || session?.user?.organizationId || '', scopes: [] }));
+                setShowCreate(true);
+              }}
               className="flex items-center gap-2 px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors font-medium"
             >
               <Plus size={18} />
@@ -447,37 +455,26 @@ export default function ApiKeysPage() {
                     <label className="block text-sm font-medium text-foreground mb-2">
                       Organization <span className="text-destructive">*</span>
                     </label>
-                    <select
-                      value={form.organizationId}
-                      onChange={(e) => setForm(prev => ({ ...prev, organizationId: e.target.value }))}
-                      className="w-full px-4 py-2 border border-border rounded-lg bg-background text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
-                    >
-                      <option value="">Select organization</option>
-                      {organizations.map(org => (
-                        <option key={org.id} value={org.id}>{org.name}</option>
-                      ))}
-                    </select>
+                    <SearchableSelect
+                      value={form.organizationId == null ? '' : String(form.organizationId)}
+                      onChange={(v: string) => setForm(prev => ({ ...prev, organizationId: v }))}
+                      options={organizations.map((org) => ({ value: String(org.id), label: `${org.name}` }))}
+                      emptyLabel="Select organization"
+                      className="w-full focus:outline-none focus:ring-2 focus:ring-primary"
+                    />
                   </div>
 
                   <div>
                     <label className="block text-sm font-medium text-foreground mb-2">
                       Scopes (Optional)
                     </label>
-                    <div className="space-y-2 max-h-48 overflow-y-auto border border-border rounded-lg p-3 bg-muted/30">
-                      {availableScopes.map(scope => (
-                        <label key={scope} className="flex items-center gap-2 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={form.scopes.includes(scope)}
-                            onChange={() => toggleScope(scope)}
-                            className="w-4 h-4 text-primary rounded border-border focus:ring-primary"
-                          />
-                          <span className="text-sm text-foreground">{scope}</span>
-                        </label>
-                      ))}
-                    </div>
+                    <ScopesInput
+                      value={form.scopes}
+                      onChange={(scopes) => setForm(prev => ({ ...prev, scopes }))}
+                      knownScopes={availableScopes}
+                    />
                     <p className="text-xs text-muted-foreground mt-2">
-                      Select the permissions this API key will have. Leave empty for no scopes.
+                      Select the permissions this API key will have, or type a custom scope and press Enter. Leave empty for no scopes.
                     </p>
                   </div>
                 </div>
@@ -576,6 +573,40 @@ export default function ApiKeysPage() {
                     className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors font-medium"
                   >
                     I've saved the key
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Edit Scopes Modal */}
+          {editingKey && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+              <div className="bg-card rounded-2xl border border-border shadow-xl max-w-md w-full mx-4 max-h-[90vh] overflow-y-auto">
+                <div className="p-6 border-b border-border flex items-center justify-between">
+                  <div>
+                    <h2 className="text-xl font-semibold text-foreground">Edit Scopes</h2>
+                    <p className="text-sm text-muted-foreground mt-1">{editingKey.name}</p>
+                  </div>
+                  <button onClick={() => setEditingKey(null)} className="p-2 hover:bg-muted rounded-lg transition-colors">
+                    <X size={20} />
+                  </button>
+                </div>
+                <div className="p-6">
+                  <ScopesInput value={editScopes} onChange={setEditScopes} knownScopes={availableScopes} />
+                </div>
+                <div className="p-6 border-t border-border flex items-center justify-end gap-3">
+                  <button
+                    onClick={() => setEditingKey(null)}
+                    className="px-4 py-2 border border-border rounded-lg hover:bg-muted transition-colors"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    onClick={onSaveScopes}
+                    className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors font-medium"
+                  >
+                    Save Scopes
                   </button>
                 </div>
               </div>

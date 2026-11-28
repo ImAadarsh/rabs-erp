@@ -454,10 +454,13 @@ export async function adminResetPassword(userId: string, password: string) {
 }
 
 // BUSINESS UNITS
-export async function listBusinessUnits(organizationId?: string) {
+export async function listBusinessUnits(organizationId?: string, opts?: { activeOnly?: boolean; status?: string }) {
   const params = organizationId ? `?organizationId=${organizationId}` : '';
   const { data } = await axios.get(`${API_BASE}/api/iam/business-units${params}`, { headers: authHeaders() });
-  return data as { data: any[] };
+  const rows: any[] = data?.data || [];
+  if (opts?.status) return { data: rows.filter((r) => r.status === opts.status) };
+  if (opts?.activeOnly) return { data: rows.filter((r) => r.status === 'active') };
+  return { data: rows };
 }
 export async function getBusinessUnit(id: string) {
   const { data } = await axios.get(`${API_BASE}/api/iam/business-units/${id}`, { headers: authHeaders() });
@@ -486,19 +489,30 @@ export async function updateBusinessUnit(id: string, payload: {
   const { data } = await axios.patch(`${API_BASE}/api/iam/business-units/${id}`, payload, { headers: authHeaders() });
   return data as { data: any };
 }
+export async function setBusinessUnitActive(id: string, active: boolean) {
+  const { data } = await axios.patch(
+    `${API_BASE}/api/iam/business-units/${id}`,
+    { status: active ? 'active' : 'inactive' },
+    { headers: authHeaders() }
+  );
+  return data as { data: any };
+}
 export async function deleteBusinessUnit(id: string) {
   const { status } = await axios.delete(`${API_BASE}/api/iam/business-units/${id}`, { headers: authHeaders() });
   return status === 204;
 }
 
 // LOCATIONS
-export async function listLocations(businessUnitId?: string, organizationId?: string) {
+export async function listLocations(businessUnitId?: string, organizationId?: string, opts?: { activeOnly?: boolean; status?: string }) {
   const params = new URLSearchParams();
   if (businessUnitId) params.append('businessUnitId', businessUnitId);
   if (organizationId) params.append('organizationId', organizationId);
   const query = params.toString() ? `?${params.toString()}` : '';
   const { data } = await axios.get(`${API_BASE}/api/iam/locations${query}`, { headers: authHeaders() });
-  return data as { data: any[] };
+  const rows: any[] = data?.data || [];
+  if (opts?.status) return { data: rows.filter((r) => r.status === opts.status) };
+  if (opts?.activeOnly) return { data: rows.filter((r) => r.status === 'active') };
+  return { data: rows };
 }
 export async function getLocation(id: string) {
   const { data } = await axios.get(`${API_BASE}/api/iam/locations/${id}`, { headers: authHeaders() });
@@ -545,6 +559,14 @@ export async function updateLocation(id: string, payload: {
   status?: 'active' | 'inactive';
 }) {
   const { data } = await axios.patch(`${API_BASE}/api/iam/locations/${id}`, payload, { headers: authHeaders() });
+  return data as { data: any };
+}
+export async function setLocationActive(id: string, active: boolean) {
+  const { data } = await axios.patch(
+    `${API_BASE}/api/iam/locations/${id}`,
+    { status: active ? 'active' : 'inactive' },
+    { headers: authHeaders() }
+  );
   return data as { data: any };
 }
 export async function deleteLocation(id: string) {
@@ -7405,3 +7427,84 @@ export async function listAllComplianceAlerts(params: { organizationId?: string;
   }
   return { data: all };
 }
+
+export async function calculatePayrollRun(id: string, payload?: { createPayslips?: boolean; taxYear?: string }) {
+  const { data } = await axios.post(`${API_BASE}/api/hr/payroll-runs/${id}/calculate`, payload || {}, {
+    headers: authHeaders()
+  });
+  return data as { data: any };
+}
+
+export interface HrLeavePolicy {
+  id: string;
+  organizationId: string;
+  name: string;
+  leaveType: string;
+  entitlementDays: number | string;
+  carriesOver: boolean;
+  maxCarryDays?: number | string | null;
+  isActive: boolean;
+  notes?: string | null;
+}
+
+export async function listLeavePolicies(params?: { organizationId?: string }) {
+  const { data } = await axios.get(`${API_BASE}/api/hr/leave-policies${hrQuery(params)}`, {
+    headers: authHeaders()
+  });
+  return data as { data: HrLeavePolicy[]; meta?: any };
+}
+
+export async function createLeavePolicy(payload: {
+  name: string;
+  leaveType: string;
+  entitlementDays: number;
+  carriesOver?: boolean;
+  maxCarryDays?: number | null;
+  isActive?: boolean;
+  notes?: string | null;
+  organizationId?: string;
+}) {
+  const { data } = await axios.post(`${API_BASE}/api/hr/leave-policies`, payload, { headers: authHeaders() });
+  return data as { data: HrLeavePolicy };
+}
+
+export async function updateLeavePolicy(id: string, payload: Partial<HrLeavePolicy>) {
+  const { data } = await axios.patch(`${API_BASE}/api/hr/leave-policies/${id}`, payload, { headers: authHeaders() });
+  return data as { data: HrLeavePolicy };
+}
+
+export async function deleteLeavePolicy(id: string) {
+  const { status } = await axios.delete(`${API_BASE}/api/hr/leave-policies/${id}`, { headers: authHeaders() });
+  return status === 204;
+}
+
+export async function getHrMeImmigration() {
+  const { data } = await axios.get(`${API_BASE}/api/hr/me/immigration`, { headers: authHeaders() });
+  return data as { data: any };
+}
+
+export async function getHrMePension() {
+  const { data } = await axios.get(`${API_BASE}/api/hr/me/pension`, { headers: authHeaders() });
+  return data as { data: any };
+}
+
+export async function getHrMeOnboarding() {
+  const { data } = await axios.get(`${API_BASE}/api/hr/me/onboarding`, { headers: authHeaders() });
+  return data as { data: any[] };
+}
+
+export async function getHrMeAttendance() {
+  const { data } = await axios.get(`${API_BASE}/api/hr/me/attendance`, { headers: authHeaders() });
+  return data as { data: any[] };
+}
+
+export async function getHrMeLeaveBalances() {
+  const { data } = await axios.get(`${API_BASE}/api/hr/me/leave-balances`, { headers: authHeaders() });
+  return data as { data: any[] };
+}
+
+export async function getHrMeTaxDocuments() {
+  const { data } = await axios.get(`${API_BASE}/api/hr/me/tax-documents`, { headers: authHeaders() });
+  return data as { data: any[] };
+}
+

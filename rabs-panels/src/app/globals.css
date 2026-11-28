@@ -4,67 +4,87 @@
 
 @layer base {
   :root {
-    /* RABS brand: deep crimson (#A31F24 / #8E1B1F) with gold (#D4AF37) / orange (#E8A33D) accents on dark charcoal (RGB channels) */
-    --brand-50: 253 243 243;
-    --brand-100: 251 228 229;
-    --brand-200: 245 199 201;
-    --brand-300: 234 150 153;
-    --brand-400: 209 84 89;
-    --brand-500: 163 31 36;
-    --brand-600: 142 27 31;
-    --brand-700: 117 22 26;
-    --brand-800: 92 17 20;
-    --brand-900: 64 12 14;
-    --brand-950: 38 7 8;
-    --brand-ink: 20 17 17;
+    /* RABS Crimson (#A31F24) + Gold (#D4AF37) brand tokens inside Zaam's structural system */
+    --zaam-50: 253 243 243;
+    --zaam-100: 251 228 229;
+    --zaam-200: 245 199 201;
+    --zaam-300: 234 150 153;
+    --zaam-400: 209 84 89;
+    --zaam-500: 163 31 36;
+    --zaam-600: 142 27 31;
+    --zaam-700: 117 22 26;
+    --zaam-800: 92 17 20;
+    --zaam-900: 64 12 14;
+    --zaam-950: 38 7 8;
+
     --brand-charcoal: 38 34 34;
     --gold-400: 232 163 61;
     --gold-500: 212 175 55;
 
-    --background: 0 0% 100%;
-    --foreground: 0 0% 7%;
+    /* Surfaces: canvas (sidebar + gutters) -> background (content panel) -> card */
+    --canvas: 225 16% 95%;
+    --background: 228 20% 98.6%;
+    --foreground: 224 24% 8%;
     --card: 0 0% 100%;
-    --card-foreground: 0 0% 7%;
+    --card-foreground: 224 24% 8%;
     --popover: 0 0% 100%;
-    --popover-foreground: 0 0% 7%;
+    --popover-foreground: 224 24% 8%;
     --primary: 358 68% 38%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 0 0% 96%;
-    --secondary-foreground: 0 0% 9%;
-    --muted: 0 0% 96%;
-    --muted-foreground: 0 0% 42%;
-    --accent: 0 0% 96%;
-    --accent-foreground: 0 0% 9%;
-    --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 60 9.1% 97.8%;
-    --border: 0 0% 90%;
-    --input: 0 0% 90%;
+    --secondary: 225 16% 95%;
+    --secondary-foreground: 224 20% 14%;
+    --muted: 225 16% 95%;
+    --muted-foreground: 222 9% 44%;
+    --accent: 225 18% 94%;
+    --accent-foreground: 224 20% 12%;
+    --destructive: 0 74% 54%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 224 14% 90%;
+    --input: 224 13% 87%;
     --ring: 358 68% 38%;
     --radius: 0.75rem;
-    
+
+    --sidebar-w: 268px;
     --ease: cubic-bezier(.22,.61,.36,1);
   }
 
+  [data-sidebar='collapsed'] {
+    --sidebar-w: 72px;
+  }
+
   .dark {
-    --background: 0 0% 6%;
-    --foreground: 0 0% 98%;
-    --card: 0 0% 8%;
-    --card-foreground: 0 0% 98%;
-    --popover: 0 0% 8%;
-    --popover-foreground: 0 0% 98%;
-    --primary: 358 57% 49%;
+    --zaam-50: 51 16 18;
+    --zaam-100: 71 21 24;
+    --zaam-200: 98 27 31;
+    --zaam-300: 136 35 40;
+    --zaam-400: 224 92 97;
+    --zaam-500: 201 59 64;
+    --zaam-600: 179 44 49;
+    --zaam-700: 236 138 142;
+    --zaam-800: 246 183 185;
+    --zaam-900: 252 218 220;
+    --zaam-950: 254 240 241;
+
+    --canvas: 225 22% 4%;
+    --background: 225 16% 6.5%;
+    --foreground: 220 20% 95%;
+    --card: 225 14% 9%;
+    --card-foreground: 220 20% 95%;
+    --popover: 225 14% 10%;
+    --popover-foreground: 220 20% 95%;
+    --primary: 358 58% 51%;
     --primary-foreground: 0 0% 100%;
-    --secondary: 0 0% 14%;
-    --secondary-foreground: 0 0% 98%;
-    --muted: 0 0% 14%;
-    --muted-foreground: 0 0% 64%;
-    --accent: 0 0% 14%;
-    --accent-foreground: 0 0% 98%;
-    --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 60 9.1% 97.8%;
-    --border: 0 0% 16%;
-    --input: 0 0% 16%;
-    --ring: 358 57% 49%;
+    --secondary: 225 12% 13%;
+    --secondary-foreground: 220 20% 95%;
+    --muted: 225 12% 13%;
+    --muted-foreground: 222 10% 62%;
+    --accent: 225 12% 14%;
+    --accent-foreground: 220 20% 95%;
+    --destructive: 0 62% 46%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 225 11% 16%;
+    --input: 225 11% 19%;
+    --ring: 358 58% 51%;
   }
 }
 
@@ -72,17 +92,24 @@
   * {
     @apply border-border;
   }
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
   body {
     @apply bg-background text-foreground antialiased font-sans;
+    font-feature-settings: 'ss01', 'cv11';
+    text-rendering: optimizeLegibility;
   }
-  /* Labels default to inline, which made stacked field labels sit on top of (or overlap) their
-     inputs inside modals when they wrap. Block + utility classes (flex, inline-flex…) still win. */
-  label {
-    display: block;
-    max-width: 100%;
-    overflow-wrap: anywhere;
+  h1 {
+    @apply font-display;
+    letter-spacing: -0.02em;
   }
-  /* Inputs/selects/textareas never overflow their container (grid children need min-w-0). */
+  ::selection {
+    background: rgb(var(--zaam-500) / 0.18);
+  }
+  :focus-visible {
+    outline-color: hsl(var(--ring));
+  }
   input,
   select,
   textarea {
@@ -96,42 +123,85 @@
   min-width: 0;
 }
 
+/* ---------- App shell ---------- */
+
 .app-surface {
-  @apply min-h-screen bg-background relative overflow-hidden;
+  @apply min-h-screen bg-background relative;
+  overflow-x: clip;
 }
 
-.app-surface::before {
-  content: '';
-  position: absolute;
-  top: -20%;
-  left: -10%;
-  width: 50%;
-  height: 50%;
-  background: radial-gradient(circle, rgba(163,31,36,0.08) 0%, transparent 70%);
-  filter: blur(60px);
-  z-index: 0;
-  pointer-events: none;
+@media (min-width: 1024px) {
+  .app-surface {
+    background: hsl(var(--canvas));
+  }
 }
 
-.app-surface::after {
-  content: '';
-  position: absolute;
-  bottom: -20%;
-  right: -10%;
-  width: 50%;
-  height: 50%;
-  background: radial-gradient(circle, rgba(163,31,36,0.05) 0%, transparent 70%);
-  filter: blur(60px);
-  z-index: 0;
-  pointer-events: none;
+/* Content panel that sits beside the sidebar. Raised into a rounded inset card on desktop. */
+.app-main {
+  position: relative;
+  min-width: 0;
+  min-height: 100vh;
+  overflow-x: clip;
+  background: hsl(var(--background));
 }
 
+@media (min-width: 1024px) {
+  .app-main {
+    margin: 0.5rem 0.5rem 0.5rem var(--sidebar-w);
+    min-height: calc(100vh - 1rem);
+    border-radius: 14px;
+    border: 1px solid hsl(var(--border));
+    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+    transition: margin-left 220ms var(--ease);
+  }
+  .dark .app-main {
+    box-shadow: none;
+  }
+}
+
+/* Soft page entrance. Opacity only: a transform would become the containing block for fixed-position modals. */
+@keyframes page-in {
+  from {
+    opacity: 0;
+  }
+}
+.app-main > main {
+  animation: page-in 240ms var(--ease) backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-main > main {
+    animation: none;
+  }
+}
+
+/* Thin, unobtrusive scrollbars for navigation areas */
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: hsl(var(--border)) transparent;
+}
+.scrollbar-thin::-webkit-scrollbar {
+  width: 6px;
+}
+.scrollbar-thin::-webkit-scrollbar-thumb {
+  background: hsl(var(--border));
+  border-radius: 999px;
+}
+
+.kbd {
+  @apply inline-flex h-5 min-w-5 items-center justify-center rounded-[5px] border border-border bg-card px-1 font-sans text-[10.5px] font-medium text-muted-foreground;
+  box-shadow: 0 1px 0 hsl(var(--border));
+}
+
+/* ---------- Primitives ---------- */
+
+@layer components {
 .btn {
-  @apply inline-flex items-center justify-center rounded-xl text-sm font-medium transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 h-10 px-4 py-2;
+  @apply inline-flex items-center justify-center gap-2 rounded-[10px] text-sm font-medium transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50 h-9 px-3.5;
 }
 
 .btn-primary {
-  @apply bg-zaam-500 text-white hover:bg-zaam-600 shadow-lg shadow-zaam-500/20 hover:shadow-zaam-500/30 active:scale-[0.98];
+  @apply bg-primary text-primary-foreground hover:bg-zaam-600 active:scale-[0.98];
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.14);
 }
 
 .btn-ghost {
@@ -139,42 +209,48 @@
 }
 
 .btn-outline {
-  @apply border border-input bg-background hover:bg-accent hover:text-accent-foreground;
+  @apply border border-input bg-card text-foreground hover:bg-accent shadow-xs;
 }
 
 .card {
-  @apply bg-card/80 backdrop-blur-xl rounded-card border border-border/50 shadow-card transition-all duration-300 hover:shadow-elev-2;
+  @apply bg-card rounded-card border border-border shadow-card transition-shadow duration-200;
+}
+
+.glass-panel {
+  @apply bg-card rounded-2xl border border-border shadow-card;
+}
+
+.glass-card {
+  @apply bg-card rounded-2xl border border-border shadow-elev-2;
 }
 
 .input {
-  @apply flex h-10 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm ring-offset-background file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 transition-all duration-200;
+  @apply flex h-9 w-full rounded-[10px] border border-input bg-card px-3 py-2 text-sm shadow-xs file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-muted-foreground/80 focus-visible:outline-none focus-visible:border-primary focus-visible:ring-4 focus-visible:ring-primary/15 disabled:cursor-not-allowed disabled:opacity-50 transition-[border-color,box-shadow] duration-150;
 }
 
 .select {
-  @apply flex h-10 w-full items-center justify-between rounded-xl border border-input bg-background px-3 py-2 text-sm ring-offset-background placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50;
+  @apply flex h-9 w-full items-center justify-between rounded-[10px] border border-input bg-card px-3 py-2 text-sm shadow-xs placeholder:text-muted-foreground focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/15 disabled:cursor-not-allowed disabled:opacity-50;
 }
 
 /* Table Styles */
 .table-shell {
-  @apply w-full overflow-auto rounded-card border border-border bg-card/50 backdrop-blur-sm shadow-sm;
+  @apply w-full overflow-auto rounded-card border border-border bg-card shadow-card;
 }
 
 .table-head {
-  @apply h-12 px-4 text-left align-middle font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0 bg-muted/50;
+  @apply h-10 px-4 text-left align-middle text-xs font-medium text-muted-foreground [&:has([role=checkbox])]:pr-0 bg-muted/60;
 }
 
 .table-row {
-  @apply border-b transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted;
+  @apply border-b border-border/70 transition-colors hover:bg-muted/40 data-[state=selected]:bg-zaam-50;
 }
 
 .table-cell {
-  @apply p-4 align-middle [&:has([role=checkbox])]:pr-0;
+  @apply px-4 py-3 align-middle [&:has([role=checkbox])]:pr-0;
+}
 }
 
-
-/* Printable documents (invoices, transfer receipts).
-   Everything outside the sheet is hidden so the browser prints the document
-   alone, on A4, without the app chrome. */
+/* Printable documents (invoices, quotes, reports). */
 @media print {
   @page {
     size: A4;
@@ -207,4 +283,17 @@
   .no-print {
     display: none !important;
   }
+
+  .app-main {
+    margin: 0 !important;
+    border: none !important;
+  }
+}
+
+/* Required-field asterisk for any label that sits next to (or wraps) a control carrying the `required` attribute. */
+label:not(:has(.req-mark)):has(+ :is(input, select, textarea)[required])::after,
+label:not(:has(.req-mark)):has(+ div > :is(input, select, textarea)[required])::after,
+label:not(:has(.req-mark)):has(:is(input, select, textarea)[required])::after {
+  content: ' *';
+  color: hsl(var(--destructive));
 }

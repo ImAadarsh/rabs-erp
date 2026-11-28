@@ -2,7 +2,6 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { StatCard } from '@/components/stat-card';
 import { useSession } from '@/hooks/use-session';
@@ -34,8 +33,31 @@ export default function HrReportsPage() {
     (async () => {
       try {
         try {
-          const res = await getHrReportsSummary({ organizationId: orgId });
-          setSummary(flattenHrSummary(res.data || {}));
+          const [res, payroll, time] = await Promise.all([
+            getHrReportsSummary({ organizationId: orgId }),
+            listPayrollRuns({ organizationId: orgId }).catch(() => ({ data: [] })),
+            listTimeEntries({}).catch(() => ({ data: [] })),
+          ]);
+          const raw = res.data || {};
+          const payrollRows = payroll.data || [];
+          const timeRows = time.data || [];
+          setSummary({
+            ...flattenHrSummary(raw),
+            headcount: raw.headcount?.total ?? flattenHrSummary(raw).headcount,
+            activeEmployees: raw.headcount?.active ?? flattenHrSummary(raw).activeEmployees,
+            onLeave: raw.headcount?.onLeave ?? flattenHrSummary(raw).onLeave,
+            pendingLeave: raw.pendingLeaveRequests ?? flattenHrSummary(raw).pendingLeave,
+            visaAtRisk: raw.compliance?.visasExpiringWithin90Days ?? flattenHrSummary(raw).visaAtRisk,
+            openAlerts: raw.compliance?.openAlerts ?? 0,
+            openSickEpisodes: raw.openSickEpisodes ?? 0,
+            pensionEligibleNotEnrolled: raw.pensionEligibleNotEnrolled ?? 0,
+            openJobs: raw.recruitment?.openJobs ?? 0,
+            activeApplicants: raw.recruitment?.activeApplicants ?? 0,
+            payrollRuns: payrollRows.length,
+            lastPayrollGross: payrollRows[0]?.totalGross,
+            attendanceEntries: timeRows.length,
+            overtimeHours: timeRows.reduce((s: number, t: any) => s + (Number(t.overtimeHours) || 0), 0),
+          });
         } catch (err) {
           if (!isApiMissing(err)) throw err;
           setFallback(true);
@@ -81,8 +103,7 @@ export default function HrReportsPage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col min-w-0 lg:ml-[280px]">
+      <div className="flex flex-col min-w-0 app-main">
         <Header title="HR · Reports & Compliance" />
         <main className="p-6 md:p-8 space-y-6">
           {fallback && (
@@ -98,7 +119,7 @@ export default function HrReportsPage() {
           <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
             <StatCard title="Headcount" value={loading ? '…' : String(summary?.headcount ?? '—')} hint="All staff" icon={<Users size={20} />} />
             <StatCard title="Active" value={loading ? '…' : String(summary?.activeEmployees ?? '—')} hint={`${summary?.onLeave ?? 0} on leave`} icon={<Users size={20} />} />
-            <StatCard title="Leave pending" value={loading ? '…' : String(summary?.pendingLeave ?? '—')} hint={`${summary?.approvedLeaveDays ?? '—'} approved days`} icon={<Calendar size={20} />} />
+            <StatCard title="Leave pending" value={loading ? '…' : String(summary?.pendingLeave ?? '—')} hint={`${summary?.openSickEpisodes ?? 0} open sick episodes`} icon={<Calendar size={20} />} />
             <StatCard title="Visa risk" value={loading ? '…' : String(summary?.visaAtRisk ?? visa.length)} hint="Within 90 days" icon={<ShieldCheck size={20} />} />
           </div>
 
@@ -107,20 +128,22 @@ export default function HrReportsPage() {
               <div className="flex items-center gap-2 text-sm font-semibold mb-3"><DollarSign size={16} className="text-brand" /> Payroll summary</div>
               <div className="text-2xl font-bold">{summary?.payrollRuns ?? '—'} <span className="text-sm font-normal text-muted-foreground">runs</span></div>
               <div className="text-xs text-muted-foreground mt-1">
-                Latest gross {formatMoney(summary?.lastPayrollGross ?? summary?.payrollGross)}
+                Latest gross {formatMoney(summary?.lastPayrollGross ?? summary?.payrollGross)} · Pension un-enrolled {summary?.pensionEligibleNotEnrolled ?? 0}
               </div>
               <Link href="/hr/payroll" className="text-xs text-brand hover:underline mt-3 inline-block">Open payroll</Link>
             </div>
             <div className="glass-panel rounded-2xl border border-border/50 p-5">
               <div className="flex items-center gap-2 text-sm font-semibold mb-3"><Clock size={16} className="text-brand" /> Attendance</div>
               <div className="text-2xl font-bold">{summary?.attendanceEntries ?? '—'}</div>
-              <div className="text-xs text-muted-foreground mt-1">Overtime {summary?.overtimeHours ?? '—'}h</div>
+              <div className="text-xs text-muted-foreground mt-1">Overtime {summary?.overtimeHours ?? 0}h</div>
               <Link href="/hr/attendance" className="text-xs text-brand hover:underline mt-3 inline-block">Open attendance</Link>
             </div>
             <div className="glass-panel rounded-2xl border border-border/50 p-5">
-              <div className="flex items-center gap-2 text-sm font-semibold mb-3"><BarChart3 size={16} className="text-brand" /> Compliance</div>
+              <div className="flex items-center gap-2 text-sm font-semibold mb-3"><BarChart3 size={16} className="text-brand" /> Compliance &amp; hiring</div>
               <div className="text-2xl font-bold text-brand">{visa.length}</div>
-              <div className="text-xs text-muted-foreground mt-1">Visa reminders in board</div>
+              <div className="text-xs text-muted-foreground mt-1">
+                {summary?.openAlerts ?? 0} open alerts · {summary?.openJobs ?? 0} open jobs ({summary?.activeApplicants ?? 0} active applicants)
+              </div>
               <Link href="/hr/immigration" className="text-xs text-brand hover:underline mt-3 inline-block">Immigration board</Link>
             </div>
           </div>

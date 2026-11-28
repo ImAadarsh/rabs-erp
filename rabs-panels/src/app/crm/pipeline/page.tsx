@@ -2,7 +2,6 @@
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { RichDataTable } from '@/components/rich-data-table';
 import { useSession } from '@/hooks/use-session';
@@ -17,6 +16,7 @@ import {
 } from 'lucide-react';
 import { CrmModal, CrmField, CrmModalActions, crmInputClass } from '@/components/crm/crm-modal';
 import { CrmCustomerSelect, customerOptionFromRecord } from '@/components/crm/crm-customer-select';
+import { SearchableSelect } from '@/components/searchable-select';
 
 export default function CrmPipelinePage() {
   return (
@@ -229,8 +229,7 @@ function CrmPipelinePageInner() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col min-w-0 lg:ml-[280px]">
+      <div className="flex flex-col min-w-0 app-main">
         <Header
           title="Pipeline"
           actions={[{
@@ -449,9 +448,7 @@ function CrmPipelinePageInner() {
             />
           </CrmField>
           <CrmField label="Stage">
-            <select required value={form.stageId} onChange={(e) => setForm({ ...form, stageId: e.target.value })} className={crmInputClass}>
-              {stages.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
+            <SearchableSelect value={form.stageId == null ? '' : String(form.stageId)} onChange={(v: string) => setForm({ ...form, stageId: v })} options={stages.map((s: any) => ({ value: String(s.id), label: `${s.name}` }))} required />
           </CrmField>
           <CrmField label="Account">
             <CrmCustomerSelect
@@ -494,9 +491,7 @@ function CrmPipelinePageInner() {
       <CrmModal open={!!moveDeal} onClose={() => setMoveDeal(null)} title={moveDeal ? `Move ${moveDeal.name}` : 'Move deal'} icon={ArrowRight}>
         <form onSubmit={handleMoveSubmit} className="space-y-4">
           <CrmField label="Target stage">
-            <select required value={moveStageId} onChange={(e) => setMoveStageId(e.target.value)} className={crmInputClass}>
-              {stages.map((s: any) => <option key={s.id} value={s.id}>{s.name}</option>)}
-            </select>
+            <SearchableSelect value={moveStageId == null ? '' : String(moveStageId)} onChange={(v: string) => setMoveStageId(v)} options={stages.map((s: any) => ({ value: String(s.id), label: `${s.name}` }))} required />
           </CrmField>
           <CrmModalActions
             onCancel={() => setMoveDeal(null)}

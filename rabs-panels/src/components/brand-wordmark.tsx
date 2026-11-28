@@ -3,7 +3,7 @@ import { BRAND } from '@/lib/brand';
 
 type Props = {
   /** Only affects the text fallback; the RABS logo carries its own background. */
-  tone?: 'onDark' | 'onLight';
+  tone?: 'onDark' | 'onLight' | 'auto';
   size?: 'sm' | 'md' | 'lg';
   className?: string;
 };
@@ -24,6 +24,9 @@ export function BrandWordmark({ tone = 'onLight', size = 'md', className }: Prop
   }
 
   const onDark = tone === 'onDark';
+  const primaryColor = tone === 'auto' ? 'text-foreground' : onDark ? 'text-white' : 'text-zaam-black';
+  const secondaryColor = tone === 'auto' ? 'text-primary' : onDark ? 'text-brand-300' : 'text-brand-600';
+
   return (
     <span className={clsx('inline-flex items-center gap-2.5 select-none', className)} aria-label={BRAND.name}>
       <span
@@ -37,22 +40,10 @@ export function BrandWordmark({ tone = 'onLight', size = 'md', className }: Prop
         {BRAND.wordmarkPrimary.slice(0, 1)}
       </span>
       <span className="flex flex-col leading-none text-left">
-        <span
-          className={clsx(
-            s.primary,
-            'font-heading font-semibold tracking-[0.32em]',
-            onDark ? 'text-white' : 'text-zaam-black'
-          )}
-        >
+        <span className={clsx(s.primary, 'font-heading font-semibold tracking-[0.32em]', primaryColor)}>
           {BRAND.wordmarkPrimary}
         </span>
-        <span
-          className={clsx(
-            s.secondary,
-            'mt-1 font-medium tracking-[0.46em]',
-            onDark ? 'text-brand-300' : 'text-brand-600'
-          )}
-        >
+        <span className={clsx(s.secondary, 'mt-1 font-medium tracking-[0.46em]', secondaryColor)}>
           {BRAND.wordmarkSecondary}
         </span>
       </span>

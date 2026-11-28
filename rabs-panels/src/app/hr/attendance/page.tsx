@@ -1,7 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { RichDataTable } from '@/components/rich-data-table';
 import { useSession } from '@/hooks/use-session';
@@ -12,6 +11,7 @@ import {
 } from '@/lib/api';
 import { employeeName, formatDate, hrApiError, statusBadgeClass } from '@/lib/hr-utils';
 import { HrModal, HrField, HrModalActions, hrInputClass, hrTextareaClass } from '@/components/hr/hr-modal';
+import { SearchableSelect } from '@/components/searchable-select';
 import { toast } from 'sonner';
 import { ColumnDef } from '@tanstack/react-table';
 import { Check, Clock, Plus } from 'lucide-react';
@@ -209,8 +209,7 @@ export default function AttendancePage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col min-w-0 lg:ml-[280px]">
+      <div className="flex flex-col min-w-0 app-main">
         <Header title="HR · Attendance & Overtime" />
         <main className="p-6 md:p-8 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -239,10 +238,13 @@ export default function AttendancePage() {
       <HrModal open={open} onClose={() => setOpen(false)} title="Attendance / overtime entry" icon={Clock} wide>
         <form onSubmit={onCreate} className="space-y-4">
           <HrField label="Employee">
-            <select className={hrInputClass} required value={form.employeeId} onChange={(e) => setForm({ ...form, employeeId: e.target.value })}>
-              <option value="">Select…</option>
-              {employees.map((e) => <option key={e.id} value={e.id}>{employeeName(e)}</option>)}
-            </select>
+            <SearchableSelect
+              value={form.employeeId == null ? '' : String(form.employeeId)}
+              onChange={(v: string) => setForm({ ...form, employeeId: v })}
+              options={employees.map((e) => ({ value: String(e.id), label: `${employeeName(e)}` }))}
+              emptyLabel="Select…"
+              required
+            />
           </HrField>
           <HrField label="Date"><input type="date" className={hrInputClass} required value={form.workDate} onChange={(e) => setForm({ ...form, workDate: e.target.value })} /></HrField>
           <div className="grid grid-cols-2 gap-3">

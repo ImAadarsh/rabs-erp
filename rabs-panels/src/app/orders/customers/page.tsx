@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useState, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { listCustomers, createCustomer, updateCustomer, deleteCustomer } from '@/lib/api';
 import { toast } from 'sonner';
@@ -27,6 +26,11 @@ type Customer = {
   [key: string]: any;
 };
 
+/** Drops blank text fields so optional values (e.g. an empty email) are not validated as real input. */
+function compact<T extends Record<string, any>>(values: T): Partial<T> {
+  return Object.fromEntries(Object.entries(values).filter(([, v]) => !(typeof v === 'string' && v.trim() === ''))) as Partial<T>;
+}
+
 export default function CustomersPage() {
   const router = useRouter();
   const { session, hydrated } = useSession();
@@ -40,7 +44,7 @@ export default function CustomersPage() {
   const [loadedOnce, setLoadedOnce] = useState(false);
   const [items, setItems] = useState<Customer[]>([]);
   const [showCreate, setShowCreate] = useState(false);
-  const [form, setForm] = useState({
+  const emptyForm = () => ({
     email: '',
     phone: '',
     firstName: '',
@@ -50,6 +54,7 @@ export default function CustomersPage() {
     tier: 'standard' as 'standard' | 'silver' | 'gold' | 'platinum',
     status: 'active' as 'active' | 'inactive' | 'blocked'
   });
+  const [form, setForm] = useState(emptyForm);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [confirmDel, setConfirmDel] = useState<Customer | null>(null);
 
@@ -157,11 +162,11 @@ export default function CustomersPage() {
     try {
       const res = await createCustomer({
         organizationId: session.user.organizationId,
-        ...form
+        ...compact(form)
       });
       setItems(prev => [res.data, ...prev]);
       setShowCreate(false);
-      setForm({ email: '', phone: '', firstName: '', lastName: '', companyName: '', customerType: 'individual', tier: 'standard', status: 'active' });
+      setForm(emptyForm());
       toast.success('Customer created');
     } catch (e: any) {
       toast.error(e?.response?.data?.error?.message || 'Failed to create customer');
@@ -172,9 +177,10 @@ export default function CustomersPage() {
     e.preventDefault();
     if (!editing) return;
     try {
-      const res = await updateCustomer(editing.id, form);
+      const res = await updateCustomer(editing.id, compact(form));
       setItems(prev => prev.map(item => item.id === editing.id ? res.data : item));
       setEditing(null);
+      setForm(emptyForm());
       toast.success('Customer updated');
     } catch (e: any) {
       toast.error(e?.response?.data?.error?.message || 'Failed to update customer');
@@ -200,7 +206,7 @@ export default function CustomersPage() {
       cell: ({ row }) => (
         <div className="flex items-center gap-2">
           <User size={16} className="text-muted-foreground" />
-          <span className="font-medium">{row.original.customerNumber || '-'}</span>
+          <span className="font-medium">{row.original.customerNumber || row.original.id || '-'}</span>
         </div>
       )
     },
@@ -255,8 +261,7 @@ export default function CustomersPage() {
   if (!hydrated || (loading && !loadedOnce)) {
     return (
       <div className="min-h-screen app-surface">
-        <Sidebar />
-        <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+        <div className="flex flex-col app-main">
           <Header title="Orders · Customers" />
           <main className="flex-1 overflow-auto p-4 md:p-6">
             <div className="flex items-center justify-center h-full">
@@ -271,8 +276,7 @@ export default function CustomersPage() {
   if (!hasAccess) {
     return (
       <div className="min-h-screen app-surface">
-        <Sidebar />
-        <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+        <div className="flex flex-col app-main">
           <Header title="Orders · Customers" />
           <main className="flex-1 overflow-auto p-4 md:p-6">
             <div className="flex items-center justify-center h-full">
@@ -289,8 +293,7 @@ export default function CustomersPage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+      <div className="flex flex-col app-main">
         <Header title="Orders · Customers" />
         <main className="flex-1 overflow-auto p-4 md:p-6">
           <div className="w-full space-y-6">
@@ -326,16 +329,7 @@ export default function CustomersPage() {
                     <button
                       onClick={() => {
                         setEditing(null);
-                        setForm({
-                          email: '',
-                          phone: '',
-                          firstName: '',
-                          lastName: '',
-                          companyName: '',
-                          customerType: 'individual',
-                          tier: 'standard',
-                          status: 'active',
-                        });
+                        setForm(emptyForm());
                         setShowCreate(true);
                       }}
                       className="flex items-center gap-2 px-4 py-2 bg-brand text-white rounded-lg hover:bg-brand-600"
@@ -348,7 +342,7 @@ export default function CustomersPage() {
               }
             />
 
-            {loading ? (
+            {loading && items.length === 0 ? (
               <div className="flex items-center justify-center py-12">
                 <div className="text-sm text-muted-foreground">Loading customers...</div>
               </div>
@@ -357,7 +351,12 @@ export default function CustomersPage() {
                 className={`rounded-2xl border border-border bg-card p-2 transition-opacity ${loading ? 'opacity-60' : ''}`}
                 aria-busy={loading}
               >
-                <RichDataTable columns={columns} data={items} hideSearch />
+                <RichDataTable
+                  columns={columns}
+                  data={items}
+                  hideSearch
+                  emptyMessage="No customers yet. Add a customer to get started."
+                />
               </div>
             )}
 

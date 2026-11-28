@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { listEmployees, createEmployee, updateEmployee, deleteEmployee, listUserOptions } from '@/lib/api';
 import { toast } from 'sonner';
@@ -13,6 +12,7 @@ import { ColumnDef } from '@tanstack/react-table';
 import Link from 'next/link';
 import { Pencil, Trash2, Plus, Eye, Users } from 'lucide-react';
 import { HrModal, HrField, HrModalActions, hrInputClass, hrTextareaClass } from '@/components/hr/hr-modal';
+import { SearchableSelect } from '@/components/searchable-select';
 
 type Employee = {
   id: string;
@@ -276,8 +276,7 @@ export default function EmployeesPage() {
   if (!hydrated || loading) {
     return (
       <div className="min-h-screen app-surface">
-        <Sidebar />
-        <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+        <div className="flex flex-col app-main">
           <Header title="HR · Employees" />
           <main className="flex-1 overflow-auto p-4 md:p-6">
             <div className="flex items-center justify-center h-full text-muted-foreground">Loading...</div>
@@ -290,8 +289,7 @@ export default function EmployeesPage() {
   if (!hasAccess) {
     return (
       <div className="min-h-screen app-surface">
-        <Sidebar />
-        <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+        <div className="flex flex-col app-main">
           <Header title="HR · Employees" />
           <main className="flex-1 overflow-auto p-4 md:p-6">
             <div className="text-center py-16">
@@ -306,8 +304,7 @@ export default function EmployeesPage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+      <div className="flex flex-col app-main">
         <Header title="HR · Employees" />
         <main className="flex-1 overflow-auto p-4 md:p-6">
           <div className="space-y-6">
@@ -345,12 +342,15 @@ export default function EmployeesPage() {
               <input className={hrInputClass} required value={form.employeeNumber} onChange={(e) => setForm({ ...form, employeeNumber: e.target.value })} />
             </HrField>
             <HrField label="User account">
-              <select className={hrInputClass} value={form.userId} onChange={(e) => setForm({ ...form, userId: e.target.value })}>
-                <option value="">None</option>
-                {users.map((u) => (
-                  <option key={u.id} value={u.id}>{u.email}</option>
-                ))}
-              </select>
+              <SearchableSelect
+                value={form.userId == null ? '' : String(form.userId)}
+                onChange={(v: string) => setForm({ ...form, userId: v })}
+                options={users.map((u) => ({
+                  value: String(u.id),
+                  label: `${u.email}${u.firstName || u.lastName ? ` (${[u.firstName, u.lastName].filter(Boolean).join(' ')})` : ''}`,
+                }))}
+                emptyLabel="None"
+              />
             </HrField>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -426,12 +426,15 @@ export default function EmployeesPage() {
               <input className={hrInputClass} required value={editForm.employeeNumber} onChange={(e) => setEditForm({ ...editForm, employeeNumber: e.target.value })} />
             </HrField>
             <HrField label="User account">
-              <select className={hrInputClass} value={editForm.userId} onChange={(e) => setEditForm({ ...editForm, userId: e.target.value })}>
-                <option value="">None</option>
-                {users.map((u) => (
-                  <option key={u.id} value={u.id}>{u.email}</option>
-                ))}
-              </select>
+              <SearchableSelect
+                value={editForm.userId == null ? '' : String(editForm.userId)}
+                onChange={(v: string) => setEditForm({ ...editForm, userId: v })}
+                options={users.map((u) => ({
+                  value: String(u.id),
+                  label: `${u.email}${u.firstName || u.lastName ? ` (${[u.firstName, u.lastName].filter(Boolean).join(' ')})` : ''}`,
+                }))}
+                emptyLabel="None"
+              />
             </HrField>
           </div>
           <div className="grid grid-cols-2 gap-3">

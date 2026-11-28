@@ -1,33 +1,28 @@
-import { useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useEffect, useMemo, useRef } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { useSession } from './use-session';
 import { toast } from 'sonner';
+import { allowedPagesFromSession, canAccessPath } from '@/lib/page-access';
 
 /**
- * Hook to check if user has required roles.
- * Redirects to /rabs if user doesn't have required roles.
- * Redirects to /login only when hydration is done and there is no session.
+ * Hook to check if user may open the current page.
+ * Allows SUPER_ADMIN, any of `requiredRoles`, or an explicit IAM page grant for this path.
+ * Redirects to `redirectTo` (default `/rabs`) when denied; to `/login` when unauthenticated.
  */
 export function useRoleCheck(requiredRoles: string[], redirectTo = '/rabs') {
   const { session, hydrated } = useSession();
   const router = useRouter();
-  const [hasAccess, setHasAccess] = useState(false);
+  const pathname = usePathname();
+  const deniedToastShown = useRef(false);
 
-  // Stabilize array identity so the effect doesn't re-fire every render
   const rolesKey = useMemo(
     () => requiredRoles.map((r) => r.toUpperCase()).sort().join('|'),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [requiredRoles.join('|')]
   );
 
-  useEffect(() => {
-    if (!hydrated) return;
-
-    if (!session?.accessToken) {
-      router.replace('/login');
-      setHasAccess(false);
-      return;
-    }
+  const hasAccess = useMemo(() => {
+    if (!hydrated || !session?.accessToken) return false;
 
     const userRoles = session.user?.roles || [];
     const roleCodes = userRoles
@@ -37,16 +32,31 @@ export function useRoleCheck(requiredRoles: string[], redirectTo = '/rabs') {
     const needed = rolesKey ? rolesKey.split('|') : [];
     const hasRequiredRole =
       roleCodes.includes('SUPER_ADMIN') || needed.some((role) => roleCodes.includes(role));
+    const allowedPages = allowedPagesFromSession(session);
+    const hasPageGrant = canAccessPath(pathname, allowedPages);
 
-    if (!hasRequiredRole) {
-      toast.error('You do not have permission to access this page. Please contact an administrator.');
-      setHasAccess(false);
+    return hasRequiredRole || hasPageGrant;
+  }, [hydrated, session, rolesKey, pathname]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+
+    if (!session?.accessToken) {
+      router.replace('/login');
+      return;
+    }
+
+    if (!hasAccess) {
+      if (!deniedToastShown.current) {
+        deniedToastShown.current = true;
+        toast.error('You do not have permission to access this page. Please contact an administrator.');
+      }
       router.replace(redirectTo);
       return;
     }
 
-    setHasAccess(true);
-  }, [hydrated, session, rolesKey, router, redirectTo]);
+    deniedToastShown.current = false;
+  }, [hydrated, session, hasAccess, router, redirectTo]);
 
   return { hasAccess, hydrated };
 }

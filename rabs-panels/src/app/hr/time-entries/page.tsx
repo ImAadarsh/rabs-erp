@@ -1,11 +1,11 @@
 'use client';
 import { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { listTimeEntries, createTimeEntry, updateTimeEntry, deleteTimeEntry, listEmployees, listBusinessUnits, listLocations } from '@/lib/api';
 import { toast } from 'sonner';
 import { RichDataTable } from '@/components/rich-data-table';
+import { SearchableSelect } from '@/components/searchable-select';
 import { useSession } from '@/hooks/use-session';
 import { useRoleCheck } from '@/hooks/use-role-check';
 import { ColumnDef } from '@tanstack/react-table';
@@ -233,8 +233,7 @@ export default function TimeEntriesPage() {
   if (!hydrated || loading) {
     return (
       <div className="min-h-screen app-surface">
-        <Sidebar />
-        <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+        <div className="flex flex-col app-main">
           <Header title="HR · Time Entries" />
           <main className="flex-1 overflow-auto p-4 md:p-6">
             <div className="flex items-center justify-center h-full">
@@ -249,8 +248,7 @@ export default function TimeEntriesPage() {
   if (!hasAccess) {
     return (
       <div className="min-h-screen app-surface">
-        <Sidebar />
-        <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+        <div className="flex flex-col app-main">
           <Header title="HR · Time Entries" />
           <main className="flex-1 overflow-auto p-4 md:p-6">
             <div className="flex items-center justify-center h-full">
@@ -267,8 +265,7 @@ export default function TimeEntriesPage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+      <div className="flex flex-col app-main">
         <Header title="HR · Time Entries" />
         <main className="flex-1 overflow-auto p-4 md:p-6">
           <div className="space-y-6">
@@ -302,31 +299,23 @@ export default function TimeEntriesPage() {
                   <form onSubmit={onCreate} className="p-6 space-y-4">
                     <div>
                       <label className="block text-sm font-medium mb-1">Employee *</label>
-                      <select
-                        value={form.employeeId}
-                        onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
-                        className="w-full px-3 py-2 border border-border rounded-lg bg-background"
+                      <SearchableSelect
+                        value={form.employeeId == null ? '' : String(form.employeeId)}
+                        onChange={(v: string) => setForm({ ...form, employeeId: v })}
+                        options={employees.map((emp) => ({ value: String(emp.id), label: `${emp.firstName} ${emp.lastName}` }))}
+                        emptyLabel="Select Employee"
                         required
-                      >
-                        <option value="">Select Employee</option>
-                        {employees.map(emp => (
-                          <option key={emp.id} value={emp.id}>{emp.firstName} {emp.lastName}</option>
-                        ))}
-                      </select>
+                      />
                     </div>
                     <div>
                       <label className="block text-sm font-medium mb-1">Business Unit *</label>
-                      <select
-                        value={form.businessUnitId}
-                        onChange={(e) => setForm({ ...form, businessUnitId: e.target.value })}
-                        className="w-full px-3 py-2 border border-border rounded-lg bg-background"
+                      <SearchableSelect
+                        value={form.businessUnitId == null ? '' : String(form.businessUnitId)}
+                        onChange={(v: string) => setForm({ ...form, businessUnitId: v })}
+                        options={businessUnits.map((bu) => ({ value: String(bu.id), label: `${bu.name}` }))}
+                        emptyLabel="Select Business Unit"
                         required
-                      >
-                        <option value="">Select Business Unit</option>
-                        {businessUnits.map(bu => (
-                          <option key={bu.id} value={bu.id}>{bu.name}</option>
-                        ))}
-                      </select>
+                      />
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                       <div>

@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import {
   listOrganizations,
@@ -13,16 +12,16 @@ import {
   listBusinessUnits,
   createBusinessUnit,
   updateBusinessUnit,
-  deleteBusinessUnit,
+  setBusinessUnitActive,
   listLocations,
   createLocation,
   updateLocation,
-  deleteLocation
+  setLocationActive
 } from '@/lib/api';
 import { toast } from 'sonner';
 import { useSession } from '@/hooks/use-session';
 import { useApiAccess } from '@/hooks/use-api-access';
-import { Plus, Building2, Edit2, Save, X, Trash2, MapPin, Briefcase, ChevronDown, ChevronRight } from 'lucide-react';
+import { Plus, Building2, Edit2, Save, X, Trash2, MapPin, Briefcase, ChevronDown, ChevronRight, Ban, CheckCircle2 } from 'lucide-react';
 
 // ISO 3166-1 alpha-2 country codes
 const COUNTRY_CODES = [
@@ -87,6 +86,73 @@ const COUNTRY_CODES = [
   { code: 'BD', name: 'Bangladesh' },
   { code: 'AF', name: 'Afghanistan' },
 ].sort((a, b) => a.name.localeCompare(b.name));
+
+const BU_TYPES: { value: BusinessUnit['type']; label: string }[] = [
+  { value: 'wholesale', label: 'Wholesale' },
+  { value: 'retail', label: 'Retail' },
+  { value: 'ecommerce', label: 'E-commerce' },
+  { value: '3pl', label: '3PL' },
+  { value: 'food_beverage', label: 'Food & Beverage' },
+];
+
+function buTypeLabel(bu: Pick<BusinessUnit, 'type' | 'settings'>): string {
+  const custom = bu.settings?.customType;
+  if (bu.type === 'other' && typeof custom === 'string' && custom.trim()) return custom;
+  return BU_TYPES.find((t) => t.value === bu.type)?.label ?? bu.type;
+}
+
+function BuTypeField({
+  value,
+  onChange,
+  customTypes,
+  size,
+}: {
+  value: Partial<BusinessUnit>;
+  onChange: (patch: Partial<BusinessUnit>) => void;
+  customTypes: string[];
+  size?: 'sm';
+}) {
+  const custom = typeof value.settings?.customType === 'string' ? value.settings.customType : '';
+  const type = value.type || 'other';
+  const selected = type === 'other' && custom && customTypes.includes(custom) ? `custom:${custom}` : type;
+  const { customType: _omit, ...restSettings } = value.settings || {};
+
+  return (
+    <div className="space-y-2">
+      <select
+        className={size === 'sm' ? 'select select-sm' : 'select'}
+        value={selected}
+        onChange={(e) => {
+          const v = e.target.value;
+          if (v.startsWith('custom:')) {
+            onChange({ type: 'other', settings: { ...restSettings, customType: v.slice(7) } });
+          } else if (v === 'other') {
+            onChange({ type: 'other', settings: { ...restSettings, customType: '' } });
+          } else {
+            onChange({ type: v as BusinessUnit['type'], settings: Object.keys(restSettings).length ? restSettings : null });
+          }
+        }}
+      >
+        {BU_TYPES.map((t) => (
+          <option key={t.value} value={t.value}>{t.label}</option>
+        ))}
+        {customTypes.map((c) => (
+          <option key={c} value={`custom:${c}`}>{c}</option>
+        ))}
+        <option value="other">Other / New type…</option>
+      </select>
+      {selected === 'other' && (
+        <input
+          className={size === 'sm' ? 'input input-sm' : 'input'}
+          placeholder="Custom type name (optional, e.g. Franchise)"
+          value={custom}
+          maxLength={100}
+          onChange={(e) => onChange({ type: 'other', settings: { ...restSettings, customType: e.target.value } })}
+        />
+      )}
+    </div>
+  );
+}
 
 type Organization = {
   id: string;
@@ -180,15 +246,15 @@ export default function OrganizationsPage() {
         getCurrentUser().catch(() => null)
       ]);
       setOrganizations(orgsRes.data || []);
-      if (userRes?.data?.roles) {
-        setIsSuperAdmin(userRes.data.roles.includes('SUPER_ADMIN'));
-      }
+      const sessionRoles: string[] = (session?.user?.roles || []).map((r: any) => (typeof r === 'string' ? r : r?.code));
+      const assignedRoles: string[] = (userRes?.data?.roleAssignments || []).map((ra: any) => ra?.role?.code);
+      setIsSuperAdmin([...sessionRoles, ...assignedRoles].includes('SUPER_ADMIN'));
       
       // Load business units and locations
-      const busRes = await listBusinessUnits();
+      const busRes = await listBusinessUnits(undefined, { activeOnly: false });
       setBusinessUnits(busRes.data || []);
       
-      const locsRes = await listLocations();
+      const locsRes = await listLocations(undefined, undefined, { activeOnly: false });
       setLocations(locsRes.data || []);
     } catch (e: any) {
       toast.error('Failed to load data');
@@ -216,6 +282,22 @@ export default function OrganizationsPage() {
       newExpanded.add(buId);
     }
     setExpandedBUs(newExpanded);
+  }
+
+  const customBuTypes = Array.from(
+    new Set(
+      businessUnits
+        .map((bu) => (bu.type === 'other' ? bu.settings?.customType : null))
+        .filter((c): c is string => typeof c === 'string' && c.trim() !== '')
+    )
+  ).sort();
+
+  function buPayloadSettings(settings: Record<string, any> | null | undefined) {
+    if (!settings) return null;
+    const customType = typeof settings.customType === 'string' ? settings.customType.trim() : '';
+    const { customType: _omit, ...rest } = settings;
+    const next = customType ? { ...rest, customType } : rest;
+    return Object.keys(next).length ? next : null;
   }
 
   function getBusinessUnitsForOrg(orgId: string): BusinessUnit[] {
@@ -255,19 +337,21 @@ export default function OrganizationsPage() {
 
   async function handleSaveOrg(id: string | null) {
     try {
+      // Organizations stay active for now — Status is not editable in the UI.
+      const { status: _omitStatus, id: _omitId, createdAt: _c, updatedAt: _u, ...fields } = orgFormData as Organization & Partial<Organization>;
       if (id) {
-        const res = await updateOrganization(id, orgFormData, logoFile || undefined);
+        const res = await updateOrganization(id, fields, logoFile || undefined);
         toast.success('Organization updated');
         setOrganizations(orgs => orgs.map(o => o.id === id ? res.data : o));
       } else {
-        const res = await createOrganization(orgFormData as any, logoFile || undefined);
+        const res = await createOrganization({ ...fields, name: fields.name!, status: 'active' }, logoFile || undefined);
         setOrganizations([res.data, ...organizations]);
         toast.success('Organization created');
         setShowCreateOrg(false);
       }
       setOrgFormData({});
-        setLogoFile(null);
-        setLogoPreview(null);
+      setLogoFile(null);
+      setLogoPreview(null);
       setEditingOrgId(null);
       await loadData();
     } catch (e: any) {
@@ -278,7 +362,13 @@ export default function OrganizationsPage() {
   async function handleSaveBU(id: string | null) {
     try {
       if (id) {
-        const res = await updateBusinessUnit(id, buFormData);
+        const res = await updateBusinessUnit(id, {
+          code: buFormData.code,
+          name: buFormData.name,
+          type: buFormData.type,
+          status: buFormData.status,
+          settings: buPayloadSettings(buFormData.settings)
+        });
         toast.success('Business unit updated');
         setBusinessUnits(bus => bus.map(bu => bu.id === id ? res.data : bu));
       } else {
@@ -293,7 +383,7 @@ export default function OrganizationsPage() {
           type: buFormData.type!,
           status: buFormData.status || 'active',
           parentId: buFormData.parentId || null,
-          settings: buFormData.settings || null
+          settings: buPayloadSettings(buFormData.settings)
         });
         setBusinessUnits([res.data, ...businessUnits]);
         toast.success('Business unit created');
@@ -349,25 +439,47 @@ export default function OrganizationsPage() {
     }
   }
 
-  async function handleDeleteBU(id: string) {
-    if (!confirm('Are you sure you want to delete this business unit?')) return;
+  async function handleToggleBU(bu: BusinessUnit) {
+    const enabling = bu.status !== 'active';
+    const action = enabling ? 'enable' : 'disable';
+    if (
+      !confirm(
+        enabling
+          ? `Enable business unit "${bu.code}"? It and its active locations will reappear in pickers and lists.`
+          : `Disable business unit "${bu.code}"? It and locations under it will be hidden from pickers — data is kept, not deleted.`
+      )
+    ) {
+      return;
+    }
     try {
-      await deleteBusinessUnit(id);
-      setBusinessUnits(bus => bus.filter(bu => bu.id !== id));
-      toast.success('Business unit deleted');
+      const res = await setBusinessUnitActive(bu.id, enabling);
+      const updated = res.data as BusinessUnit;
+      setBusinessUnits((bus) => bus.map((b) => (b.id === bu.id ? { ...b, ...updated } : b)));
+      toast.success(enabling ? 'Business unit enabled' : 'Business unit disabled');
     } catch (e: any) {
-      toast.error(e?.response?.data?.error?.message ?? 'Delete failed');
+      toast.error(e?.response?.data?.error?.message ?? `Failed to ${action} business unit`);
     }
   }
 
-  async function handleDeleteLocation(id: string) {
-    if (!confirm('Are you sure you want to delete this location?')) return;
+  async function handleToggleLocation(loc: Location) {
+    const enabling = loc.status !== 'active';
+    const action = enabling ? 'enable' : 'disable';
+    if (
+      !confirm(
+        enabling
+          ? `Enable location "${loc.code}"? It will reappear in location pickers.`
+          : `Disable location "${loc.code}"? It will be hidden from active location pickers — data is kept, not deleted.`
+      )
+    ) {
+      return;
+    }
     try {
-      await deleteLocation(id);
-      setLocations(locs => locs.filter(loc => loc.id !== id));
-      toast.success('Location deleted');
+      const res = await setLocationActive(loc.id, enabling);
+      const updated = res.data as Location;
+      setLocations((locs) => locs.map((l) => (l.id === loc.id ? { ...l, ...updated } : l)));
+      toast.success(enabling ? 'Location enabled' : 'Location disabled');
     } catch (e: any) {
-      toast.error(e?.response?.data?.error?.message ?? 'Delete failed');
+      toast.error(e?.response?.data?.error?.message ?? `Failed to ${action} location`);
     }
   }
 
@@ -405,8 +517,7 @@ export default function OrganizationsPage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+      <div className="flex flex-col app-main">
         <Header
           title="IAM · Manage Organization"
           actions={
@@ -428,23 +539,10 @@ export default function OrganizationsPage() {
                 Manage organizations, business units, and locations
               </p>
             </div>
-            {isSuperAdmin && canCreateOrg && (
-              <button
-                className="btn btn-primary"
-                onClick={() => {
-                  setShowCreateOrg(true);
-                  setOrgFormData({ status: 'active' });
-                  setLogoFile(null);
-                  setLogoPreview(null);
-                }}
-              >
-                <Plus size={16} className="mr-2" /> New Organization
-              </button>
-            )}
           </div>
 
           {loading ? (
-            <div className="p-8 text-center rounded-2xl border border-border bg-card/50 animate-pulse">
+            <div className="p-8 text-center rounded-2xl border border-border bg-card animate-pulse">
               Loading...
             </div>
           ) : organizations.length === 0 ? (
@@ -491,18 +589,6 @@ export default function OrganizationsPage() {
                                 value={orgFormData.taxId || ''}
                                 onChange={(e) => setOrgFormData({ ...orgFormData, taxId: e.target.value })}
                           />
-                        </div>
-                        <div>
-                              <label className="block text-sm font-medium mb-1.5">Status</label>
-                              <select
-                                className="select"
-                                value={orgFormData.status || 'active'}
-                                onChange={(e) => setOrgFormData({ ...orgFormData, status: e.target.value as any })}
-                              >
-                                <option value="active">Active</option>
-                                <option value="inactive">Inactive</option>
-                                <option value="suspended">Suspended</option>
-                              </select>
                         </div>
                         <div className="md:col-span-2">
                           <label className="block text-sm font-medium mb-1.5">Logo</label>
@@ -626,9 +712,15 @@ export default function OrganizationsPage() {
                             {orgBUs.map((bu) => {
                               const buLocations = getLocationsForBU(bu.id);
                               const isBUExpanded = expandedBUs.has(bu.id);
+                              const buDisabled = bu.status !== 'active';
 
                               return (
-                                <div key={bu.id} className="rounded-lg border border-border bg-card p-4">
+                                <div
+                                  key={bu.id}
+                                  className={`rounded-lg border border-border bg-card p-4 transition-[opacity,filter] ${
+                                    buDisabled ? 'opacity-50 grayscale-[0.35]' : ''
+                                  }`}
+                                >
                                   <div className="flex items-start justify-between gap-4">
                                     <div className="flex-1">
                                       {editingBUId === bu.id ? (
@@ -644,14 +736,7 @@ export default function OrganizationsPage() {
                                             </div>
                                             <div>
                                               <label className="block text-xs font-medium mb-1">Type *</label>
-                                              <select className="select select-sm" value={buFormData.type || 'other'} onChange={(e) => setBuFormData({ ...buFormData, type: e.target.value as any })}>
-                                                <option value="wholesale">Wholesale</option>
-                                                <option value="retail">Retail</option>
-                                                <option value="ecommerce">E-commerce</option>
-                                                <option value="3pl">3PL</option>
-                                                <option value="food_beverage">Food & Beverage</option>
-                                                <option value="other">Other</option>
-                                              </select>
+                                              <BuTypeField size="sm" value={buFormData} customTypes={customBuTypes} onChange={(patch) => setBuFormData({ ...buFormData, ...patch })} />
                                             </div>
                                             <div>
                                               <label className="block text-xs font-medium mb-1">Status</label>
@@ -671,7 +756,7 @@ export default function OrganizationsPage() {
                                         <div>
                                           <div className="flex items-center gap-2 mb-1">
                                             <span className="font-medium">{bu.code} - {bu.name}</span>
-                                            <span className="text-xs px-2 py-0.5 rounded bg-primary/20 text-primary">{bu.type}</span>
+                                            <span className="text-xs px-2 py-0.5 rounded bg-primary/20 text-primary">{buTypeLabel(bu)}</span>
                                             <span className={`text-xs px-2 py-0.5 rounded ${
                                               bu.status === 'active' ? 'bg-green-500/20 text-green-500' : 'bg-gray-500/20 text-gray-500'
                                             }`}>
@@ -689,8 +774,13 @@ export default function OrganizationsPage() {
                                             <button className="btn btn-outline btn-xs" onClick={() => { setEditingBUId(bu.id); setBuFormData(bu); }}>
                                               <Edit2 size={12} />
                                             </button>
-                                            <button className="btn btn-outline btn-xs text-destructive" onClick={() => handleDeleteBU(bu.id)}>
-                                              <Trash2 size={12} />
+                                            <button
+                                              className={`btn btn-outline btn-xs ${buDisabled ? 'text-green-600' : 'text-amber-700'}`}
+                                              title={buDisabled ? 'Enable business unit' : 'Disable business unit'}
+                                              onClick={() => handleToggleBU(bu)}
+                                            >
+                                              {buDisabled ? <CheckCircle2 size={12} className="mr-1" /> : <Ban size={12} className="mr-1" />}
+                                              {buDisabled ? 'Enable' : 'Disable'}
                                             </button>
                                           </>
                                         )}
@@ -723,8 +813,15 @@ export default function OrganizationsPage() {
                                       {buLocations.length === 0 ? (
                                         <p className="text-xs text-muted-foreground">No locations</p>
                                       ) : (
-                                        buLocations.map((loc) => (
-                                          <div key={loc.id} className="rounded border border-border bg-muted/50 p-3">
+                                        buLocations.map((loc) => {
+                                          const locDisabled = loc.status !== 'active';
+                                          return (
+                                          <div
+                                            key={loc.id}
+                                            className={`rounded border border-border bg-muted/50 p-3 transition-[opacity,filter] ${
+                                              locDisabled ? 'opacity-50 grayscale-[0.35]' : ''
+                                            }`}
+                                          >
                                             {editingLocationId === loc.id ? (
                                               <div className="space-y-2">
                                                 <div className="grid grid-cols-2 gap-2">
@@ -763,29 +860,40 @@ export default function OrganizationsPage() {
                                                 </div>
                                               </div>
                                             ) : (
-                                              <div className="flex items-start justify-between">
+                                              <div className="flex items-start justify-between gap-2">
                                                 <div>
-                                                  <div className="flex items-center gap-2">
+                                                  <div className="flex items-center gap-2 flex-wrap">
                                                     <span className="text-sm font-medium">{loc.code} - {loc.name}</span>
                                                     <span className="text-xs px-1.5 py-0.5 rounded bg-primary/20 text-primary">{loc.type}</span>
                                                     {loc.isDefault && <span className="text-xs px-1.5 py-0.5 rounded bg-blue-500/20 text-blue-500">Default</span>}
+                                                    <span className={`text-xs px-1.5 py-0.5 rounded ${
+                                                      loc.status === 'active' ? 'bg-green-500/20 text-green-500' : 'bg-gray-500/20 text-gray-500'
+                                                    }`}>
+                                                      {loc.status}
+                                                    </span>
                                                   </div>
                                                   {loc.city && <p className="text-xs text-muted-foreground mt-1">{loc.city}, {loc.countryCode}</p>}
                                                 </div>
                                                 {canCreate && (
-                                                  <div className="flex items-center gap-1">
+                                                  <div className="flex items-center gap-1 shrink-0">
                                                     <button className="btn btn-outline btn-xs" onClick={() => { setEditingLocationId(loc.id); setLocationFormData(loc); }}>
                                                       <Edit2 size={12} />
                                                     </button>
-                                                    <button className="btn btn-outline btn-xs text-destructive" onClick={() => handleDeleteLocation(loc.id)}>
-                                                      <Trash2 size={12} />
+                                                    <button
+                                                      className={`btn btn-outline btn-xs ${locDisabled ? 'text-green-600' : 'text-amber-700'}`}
+                                                      title={locDisabled ? 'Enable location' : 'Disable location'}
+                                                      onClick={() => handleToggleLocation(loc)}
+                                                    >
+                                                      {locDisabled ? <CheckCircle2 size={12} className="mr-1" /> : <Ban size={12} className="mr-1" />}
+                                                      {locDisabled ? 'Enable' : 'Disable'}
                                                     </button>
                                                   </div>
                                                 )}
                                               </div>
                                             )}
                                           </div>
-                                        ))
+                                          );
+                                        })
                                       )}
                                     </div>
                                   )}
@@ -848,14 +956,6 @@ export default function OrganizationsPage() {
                       <label className="block text-sm font-medium mb-1.5">Name *</label>
                       <input className="input" value={orgFormData.name || ''} onChange={(e) => setOrgFormData({ ...orgFormData, name: e.target.value })} required />
                     </div>
-                    <div>
-                      <label className="block text-sm font-medium mb-1.5">Status</label>
-                      <select className="select" value={orgFormData.status || 'active'} onChange={(e) => setOrgFormData({ ...orgFormData, status: e.target.value as any })}>
-                        <option value="active">Active</option>
-                        <option value="inactive">Inactive</option>
-                        <option value="suspended">Suspended</option>
-                      </select>
-                    </div>
                     <div className="md:col-span-2">
                       <label className="block text-sm font-medium mb-1.5">Logo</label>
                       <div className="flex items-center gap-4">
@@ -913,14 +1013,7 @@ export default function OrganizationsPage() {
                     </div>
                     <div>
                       <label className="block text-sm font-medium mb-1.5">Type *</label>
-                      <select className="select" value={buFormData.type || 'other'} onChange={(e) => setBuFormData({ ...buFormData, type: e.target.value as any })}>
-                        <option value="wholesale">Wholesale</option>
-                        <option value="retail">Retail</option>
-                        <option value="ecommerce">E-commerce</option>
-                        <option value="3pl">3PL</option>
-                        <option value="food_beverage">Food & Beverage</option>
-                        <option value="other">Other</option>
-                      </select>
+                      <BuTypeField value={buFormData} customTypes={customBuTypes} onChange={(patch) => setBuFormData({ ...buFormData, ...patch })} />
                     </div>
                     <div>
                       <label className="block text-sm font-medium mb-1.5">Status</label>

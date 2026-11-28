@@ -3,7 +3,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { ColumnDef } from '@tanstack/react-table';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { StatCard } from '@/components/stat-card';
 import { RichDataTable } from '@/components/rich-data-table';
@@ -12,7 +11,7 @@ import { useRoleCheck } from '@/hooks/use-role-check';
 import { useApiAccess } from '@/hooks/use-api-access';
 import {
   listEmployees, listLeaveRequests, listPayrollRuns, listTimeEntries,
-  getHrReportsSummary, listVisaBoard, listAllComplianceAlerts,
+  getHrReportsSummary, listVisaBoard, listAllComplianceAlerts, listEmploymentContracts,
 } from '@/lib/api';
 import {
   employeeName, flattenHrSummary, formatDate, hrApiError, isApiMissing, visaRiskClass, daysUntil,
@@ -27,6 +26,7 @@ function severityClass(severity?: string): string {
 import {
   Users, Calendar, Clock, DollarSign, AlertTriangle, ShieldCheck,
   FileText, Briefcase, UserCheck, ClipboardList, PiggyBank, BarChart3,
+  FileSignature,
 } from 'lucide-react';
 import { toast } from 'sonner';
 
@@ -56,6 +56,7 @@ export default function HRDashboard() {
   const [visaRisk, setVisaRisk] = useState<any[]>([]);
   const [alerts, setAlerts] = useState<any[]>([]);
   const [fallbackReady, setFallbackReady] = useState(false);
+  const [unsignedContracts, setUnsignedContracts] = useState<number | null>(null);
 
   const visaColumns = useMemo<ColumnDef<any>[]>(
     () => [
@@ -191,6 +192,15 @@ export default function HRDashboard() {
           const a = await listAllComplianceAlerts({ organizationId: orgId, status: 'open' });
           setAlerts(a.data);
         } catch { /* optional */ }
+
+        try {
+          const cRes = await listEmploymentContracts({});
+          setUnsignedContracts(
+            (cRes.data || []).filter((c: any) =>
+              ['sent', 'viewed'].includes(String(c.status || '').toLowerCase())
+            ).length
+          );
+        } catch { /* optional */ }
       } catch (e) {
         toast.error(hrApiError(e, 'Failed to load HR dashboard'));
       } finally {
@@ -202,8 +212,7 @@ export default function HRDashboard() {
   if (!hydrated || loading) {
     return (
       <div className="min-h-screen app-surface">
-        <Sidebar />
-        <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+        <div className="flex flex-col app-main">
           <Header title="HR · Dashboard" />
           <main className="flex-1 p-6 text-muted-foreground">Loading…</main>
         </div>
@@ -214,8 +223,7 @@ export default function HRDashboard() {
   if (!hasAccess) {
     return (
       <div className="min-h-screen app-surface">
-        <Sidebar />
-        <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+        <div className="flex flex-col app-main">
           <Header title="HR · Dashboard" />
           <main className="flex-1 p-6">
             <h2 className="text-xl font-bold">Access Denied</h2>
@@ -233,8 +241,7 @@ export default function HRDashboard() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col min-w-0 lg:ml-[280px]">
+      <div className="flex flex-col min-w-0 app-main">
         <Header title="HR · Dashboard" />
         <main className="p-6 md:p-8 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -277,6 +284,44 @@ export default function HRDashboard() {
             <StatCard title="Pending leave" value={String(pendingLeave)} hint="Awaiting approval" icon={<Calendar size={20} />} />
             <StatCard title="Visa risk (90d)" value={String(visaAtRisk)} hint="Expiring soon" icon={<AlertTriangle size={20} />} />
           </div>
+
+          <section className="space-y-3">
+            <h2 className="text-sm font-bold uppercase tracking-[0.14em] text-muted-foreground">Action queues</h2>
+            <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4">
+              <Link href="/hr/employment-contracts" className="block">
+                <StatCard
+                  title="Unsigned contracts"
+                  value={unsignedContracts != null ? String(unsignedContracts) : '—'}
+                  hint="Sent or viewed, not signed"
+                  icon={<FileSignature size={20} />}
+                />
+              </Link>
+              <Link href="/hr/leave" className="block">
+                <StatCard
+                  title="Leave approvals"
+                  value={String(pendingLeave)}
+                  hint="Pending staff requests"
+                  icon={<Calendar size={20} />}
+                />
+              </Link>
+              <Link href="/hr/immigration" className="block">
+                <StatCard
+                  title="Expiring visas"
+                  value={String(visaAtRisk)}
+                  hint="Within 90 days"
+                  icon={<ShieldCheck size={20} />}
+                />
+              </Link>
+              <Link href="/hr/reports" className="block">
+                <StatCard
+                  title="Open reminders"
+                  value={String(alerts.length)}
+                  hint="Compliance follow-ups"
+                  icon={<AlertTriangle size={20} />}
+                />
+              </Link>
+            </div>
+          </section>
 
           <div>
             <h2 className="text-sm font-bold uppercase tracking-[0.14em] text-muted-foreground mb-3">Modules</h2>

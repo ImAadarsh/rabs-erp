@@ -1,11 +1,11 @@
 'use client';
 import { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { listLeaveRequests, createLeaveRequest, updateLeaveRequest, deleteLeaveRequest, listEmployees } from '@/lib/api';
 import { toast } from 'sonner';
 import { RichDataTable } from '@/components/rich-data-table';
+import { SearchableSelect } from '@/components/searchable-select';
 import { useSession } from '@/hooks/use-session';
 import { useRoleCheck } from '@/hooks/use-role-check';
 import { ColumnDef } from '@tanstack/react-table';
@@ -197,8 +197,7 @@ export default function LeaveRequestsPage() {
   if (!hydrated || loading) {
     return (
       <div className="min-h-screen app-surface">
-        <Sidebar />
-        <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+        <div className="flex flex-col app-main">
           <Header title="HR · Leave Requests" />
           <main className="flex-1 overflow-auto p-4 md:p-6">
             <div className="flex items-center justify-center h-full">
@@ -213,8 +212,7 @@ export default function LeaveRequestsPage() {
   if (!hasAccess) {
     return (
       <div className="min-h-screen app-surface">
-        <Sidebar />
-        <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+        <div className="flex flex-col app-main">
           <Header title="HR · Leave Requests" />
           <main className="flex-1 overflow-auto p-4 md:p-6">
             <div className="flex items-center justify-center h-full">
@@ -231,8 +229,7 @@ export default function LeaveRequestsPage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+      <div className="flex flex-col app-main">
         <Header title="HR · Leave Requests" />
         <main className="flex-1 overflow-auto p-4 md:p-6">
           <div className="space-y-6">
@@ -266,17 +263,13 @@ export default function LeaveRequestsPage() {
                   <form onSubmit={onCreate} className="p-6 space-y-4">
                     <div>
                       <label className="block text-sm font-medium mb-1">Employee *</label>
-                      <select
-                        value={form.employeeId}
-                        onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
-                        className="w-full px-3 py-2 border border-border rounded-lg bg-background"
+                      <SearchableSelect
+                        value={form.employeeId == null ? '' : String(form.employeeId)}
+                        onChange={(v: string) => setForm({ ...form, employeeId: v })}
+                        options={employees.map((emp) => ({ value: String(emp.id), label: `${emp.firstName} ${emp.lastName}` }))}
+                        emptyLabel="Select Employee"
                         required
-                      >
-                        <option value="">Select Employee</option>
-                        {employees.map(emp => (
-                          <option key={emp.id} value={emp.id}>{emp.firstName} {emp.lastName}</option>
-                        ))}
-                      </select>
+                      />
                     </div>
                     <div>
                       <label className="block text-sm font-medium mb-1">Leave Type *</label>

@@ -1,10 +1,11 @@
 import type { Session } from '@/lib/auth';
 import { NAV_MODULES, type NavPage } from '@/lib/nav-pages.generated';
+import { MODULE_LABEL_BY_SLUG } from '@/lib/nav-module-slugs';
 
 /**
  * Role page permissions (`roles.permissions.pages`) resolved by the API at login / GET /api/iam/me.
  * When the API reports none configured, the roles' built-in pages apply (see builtInPagesForRoles).
- * `null` = unrestricted (SUPER_ADMIN only).
+ * `null` = unrestricted (SUPER_ADMIN or legacy role without page restrictions).
  */
 export type AllowedPages = ReadonlySet<string> | null;
 
@@ -14,8 +15,29 @@ const ALL_PAGES: NavPage[] = (() => {
   return Array.from(seen.values());
 })();
 
-/** Routes every signed-in user may open regardless of page permissions. */
-const ALWAYS_ALLOWED = ['/', '/login', '/auth', '/profile'];
+/** Routes every signed-in user may open regardless of IAM page permissions (RABS uses /api/rabs/meta). */
+const ALWAYS_ALLOWED = ['/', '/login', '/auth', '/profile', '/rabs'];
+
+function pagesForModuleSlug(moduleRoot: string): NavPage[] {
+  if (moduleRoot === 'users') {
+    return ALL_PAGES.filter((p) => pathRoot(p.path) === 'orders' || (pathRoot(p.path) === 'iam' && !p.path.startsWith('/iam/organizations') && !p.path.startsWith('/iam/api-keys')));
+  }
+  if (moduleRoot === 'settings') {
+    return ALL_PAGES.filter(
+      (p) =>
+        pathRoot(p.path) === 'system' ||
+        p.path.startsWith('/iam/organizations') ||
+        p.path.startsWith('/iam/api-keys') ||
+        p.path.startsWith('/crm/settings/pipelines')
+    );
+  }
+  const label = MODULE_LABEL_BY_SLUG[moduleRoot];
+  if (label) {
+    const group = NAV_MODULES.find((m) => m.module === label);
+    if (group) return group.pages;
+  }
+  return ALL_PAGES.filter((p) => pathRoot(p.path) === moduleRoot);
+}
 
 /** Pages the given role codes can open through the built-in role checks (sidebar + page guards). */
 export function builtInPagesForRoles(roleCodes: string[]): string[] {
@@ -33,6 +55,7 @@ export function allowedPagesFromSession(session: Session | null): AllowedPages {
   if (!user) return null;
   const roles = (user.roles || []).map((r: any) => String(typeof r === 'string' ? r : r?.code || '').toUpperCase());
   if (roles.includes('SUPER_ADMIN')) return null;
+  if (user.pages === null) return null;
   if (Array.isArray(user.pages)) return new Set(user.pages);
   return new Set(builtInPagesForRoles(roles));
 }
@@ -56,7 +79,14 @@ export function navPageForPath(pathname: string): NavPage | null {
 
 export function hasModuleAccess(moduleRoot: string, allowed: AllowedPages): boolean {
   if (!allowed) return true;
-  return ALL_PAGES.some((p) => pathRoot(p.path) === moduleRoot && allowed.has(p.key));
+  if (moduleRoot === 'rabs') return true;
+  if (moduleRoot === 'crm') {
+    return (
+      pagesForModuleSlug('crm').some((p) => allowed.has(p.key)) ||
+      pagesForModuleSlug('marketing').some((p) => allowed.has(p.key))
+    );
+  }
+  return pagesForModuleSlug(moduleRoot).some((p) => allowed.has(p.key));
 }
 
 export function canAccessPath(pathname: string | null | undefined, allowed: AllowedPages): boolean {
@@ -65,17 +95,20 @@ export function canAccessPath(pathname: string | null | undefined, allowed: Allo
   if (ALWAYS_ALLOWED.some((p) => (p === '/' ? path === '/' : matchesPath(path, p)))) return true;
   const page = navPageForPath(path);
   if (page) return allowed.has(page.key);
-  // Detail / sub pages without their own nav entry (e.g. /crm/deals/5) follow their module.
   const root = pathRoot(path);
+  const modulePages = pagesForModuleSlug(root);
+  if (modulePages.length > 0) return hasModuleAccess(root, allowed);
   const isModuleRoute = ALL_PAGES.some((p) => pathRoot(p.path) === root);
   return isModuleRoute ? hasModuleAccess(root, allowed) : true;
 }
 
 /** Best landing page inside a module: its dashboard when allowed, else the first allowed page. */
 export function firstAllowedPath(allowed: AllowedPages, moduleRoot?: string): string | null {
-  const candidates = ALL_PAGES.filter(
-    (p) => (!moduleRoot || pathRoot(p.path) === moduleRoot) && (!allowed || allowed.has(p.key))
+  const candidates = (moduleRoot ? pagesForModuleSlug(moduleRoot) : ALL_PAGES).filter(
+    (p) => !allowed || allowed.has(p.key)
   );
-  const dash = candidates.find((p) => p.path === `/${moduleRoot ?? ''}/dashboard`);
+  const dash = moduleRoot
+    ? candidates.find((p) => p.path === `/${moduleRoot}/dashboard`)
+    : undefined;
   return (dash ?? candidates[0])?.path ?? null;
 }

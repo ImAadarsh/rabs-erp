@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { RichDataTable } from '@/components/rich-data-table';
 import { useSession } from '@/hooks/use-session';
@@ -33,6 +32,7 @@ import {
   Plug,
 } from 'lucide-react';
 import { CrmModal, CrmField, CrmModalActions, crmInputClass, crmTextareaClass } from '@/components/crm/crm-modal';
+import { SearchableSelect } from '@/components/searchable-select';
 
 type AudienceSource = 'crm_leads' | 'segment' | 'manual';
 
@@ -443,8 +443,7 @@ export default function MarketingEmailCampaignsPage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col min-w-0 lg:ml-[280px]">
+      <div className="flex flex-col min-w-0 app-main">
         <Header
           title="Marketing · Email Campaigns"
           actions={[
@@ -570,19 +569,12 @@ export default function MarketingEmailCampaignsPage() {
                 : undefined
             }
           >
-            <select
-              value={form.connectorId}
-              onChange={(e) => setForm({ ...form, connectorId: e.target.value })}
-              className={crmInputClass}
-            >
-              <option value="">Org default / SMTP fallback</option>
-              {connectors.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {connectorLabel(c)}
-                  {c.isDefault || c.is_default ? ' · default' : ''}
-                </option>
-              ))}
-            </select>
+            <SearchableSelect
+              value={form.connectorId == null ? '' : String(form.connectorId)}
+              onChange={(v: string) => setForm({ ...form, connectorId: v })}
+              options={connectors.map((c) => ({ value: String(c.id), label: `${connectorLabel(c)}${c.isDefault || c.is_default ? ' · default' : ''}` }))}
+              emptyLabel="Org default / SMTP fallback"
+            />
           </CrmField>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -659,19 +651,13 @@ export default function MarketingEmailCampaignsPage() {
           </CrmField>
           {form.source === 'segment' && (
             <CrmField label="Segment">
-              <select
+              <SearchableSelect
+                value={form.segmentId == null ? '' : String(form.segmentId)}
+                onChange={(v: string) => setForm({ ...form, segmentId: v })}
+                options={segments.map((s) => ({ value: String(s.id), label: `${s.name || s.segmentName}` }))}
+                emptyLabel="Select segment"
                 required
-                value={form.segmentId}
-                onChange={(e) => setForm({ ...form, segmentId: e.target.value })}
-                className={crmInputClass}
-              >
-                <option value="">Select segment</option>
-                {segments.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name || s.segmentName}
-                  </option>
-                ))}
-              </select>
+              />
             </CrmField>
           )}
           {form.source === 'manual' && (

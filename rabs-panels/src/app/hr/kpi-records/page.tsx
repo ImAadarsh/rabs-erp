@@ -1,11 +1,11 @@
 'use client';
 import { useEffect, useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { listKpiRecords, createKpiRecord, updateKpiRecord, deleteKpiRecord, listKpiDefinitions, listEmployees, listBusinessUnits, listLocations } from '@/lib/api';
 import { toast } from 'sonner';
 import { RichDataTable } from '@/components/rich-data-table';
+import { SearchableSelect } from '@/components/searchable-select';
 import { useSession } from '@/hooks/use-session';
 import { useRoleCheck } from '@/hooks/use-role-check';
 import { ColumnDef } from '@tanstack/react-table';
@@ -238,8 +238,7 @@ export default function KpiRecordsPage() {
   if (!hydrated || loading) {
     return (
       <div className="min-h-screen app-surface">
-        <Sidebar />
-        <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+        <div className="flex flex-col app-main">
           <Header title="HR · KPI Records" />
           <main className="flex-1 overflow-auto p-4 md:p-6">
             <div className="flex items-center justify-center h-full">
@@ -254,8 +253,7 @@ export default function KpiRecordsPage() {
   if (!hasAccess) {
     return (
       <div className="min-h-screen app-surface">
-        <Sidebar />
-        <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+        <div className="flex flex-col app-main">
           <Header title="HR · KPI Records" />
           <main className="flex-1 overflow-auto p-4 md:p-6">
             <div className="flex items-center justify-center h-full">
@@ -272,8 +270,7 @@ export default function KpiRecordsPage() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+      <div className="flex flex-col app-main">
         <Header title="HR · KPI Records" />
         <main className="flex-1 overflow-auto p-4 md:p-6">
           <div className="space-y-6">
@@ -307,30 +304,22 @@ export default function KpiRecordsPage() {
                   <form onSubmit={onCreate} className="p-6 space-y-4">
                     <div>
                       <label className="block text-sm font-medium mb-1">KPI Definition *</label>
-                      <select
-                        value={form.kpiDefinitionId}
-                        onChange={(e) => setForm({ ...form, kpiDefinitionId: e.target.value })}
-                        className="w-full px-3 py-2 border border-border rounded-lg bg-background"
+                      <SearchableSelect
+                        value={form.kpiDefinitionId == null ? '' : String(form.kpiDefinitionId)}
+                        onChange={(v: string) => setForm({ ...form, kpiDefinitionId: v })}
+                        options={kpiDefinitions.map((kpi) => ({ value: String(kpi.id), label: `${kpi.kpiCode} - ${kpi.kpiName}` }))}
+                        emptyLabel="Select KPI Definition"
                         required
-                      >
-                        <option value="">Select KPI Definition</option>
-                        {kpiDefinitions.map(kpi => (
-                          <option key={kpi.id} value={kpi.id}>{kpi.kpiCode} - {kpi.kpiName}</option>
-                        ))}
-                      </select>
+                      />
                     </div>
                     <div>
                       <label className="block text-sm font-medium mb-1">Employee</label>
-                      <select
-                        value={form.employeeId}
-                        onChange={(e) => setForm({ ...form, employeeId: e.target.value })}
-                        className="w-full px-3 py-2 border border-border rounded-lg bg-background"
-                      >
-                        <option value="">None</option>
-                        {employees.map(emp => (
-                          <option key={emp.id} value={emp.id}>{emp.firstName} {emp.lastName}</option>
-                        ))}
-                      </select>
+                      <SearchableSelect
+                        value={form.employeeId == null ? '' : String(form.employeeId)}
+                        onChange={(v: string) => setForm({ ...form, employeeId: v })}
+                        options={employees.map((emp) => ({ value: String(emp.id), label: `${emp.firstName} ${emp.lastName}` }))}
+                        emptyLabel="None"
+                      />
                     </div>
                     <div className="grid grid-cols-2 gap-4">
                       <div>

@@ -5,7 +5,6 @@ import { useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { ShieldOff } from 'lucide-react';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { useSession } from '@/hooks/use-session';
 import { getSession, setSession } from '@/lib/auth';
@@ -45,18 +44,17 @@ export function PageAccessGuard({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col overflow-hidden lg:ml-[280px]">
+      <div className="flex flex-col app-main">
         <Header title="No access" />
         <main className="flex-1 p-4 md:p-6">
-          <div className="max-w-xl mx-auto mt-16 rounded-2xl border border-border bg-card p-8 text-center shadow-sm">
+          <div className="max-w-xl mx-auto mt-16 rounded-2xl border border-border bg-card p-8 text-center shadow-card">
             <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-red-500/10 text-red-500">
               <ShieldOff size={28} />
             </div>
             <p className="text-xs font-semibold uppercase tracking-widest text-muted-foreground">403</p>
             <h2 className="mt-1 text-2xl font-bold tracking-tight">No access</h2>
             <p className="mt-2 text-sm text-muted-foreground">
-              Your role does not include this page. Ask an administrator to grant it under IAM → Roles → Edit Pages.
+              Your role does not include this page. Ask an administrator to grant it under Users &amp; Customers → Roles → Edit Pages.
             </p>
             <div className="mt-6 flex flex-wrap justify-center gap-3">
               <Link href="/rabs" className="btn btn-outline">RABS Dashboard</Link>

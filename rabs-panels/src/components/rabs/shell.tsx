@@ -2,13 +2,17 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
+import { useTheme } from 'next-themes';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Home, Briefcase, Plus, CalendarDays, HardHat, Search, Menu, Loader2 } from 'lucide-react';
+import { Home, Briefcase, Plus, CalendarDays, HardHat, Search, Menu, Loader2, Sun, MoonStar } from 'lucide-react';
 import clsx from 'clsx';
 import { useSession } from '@/hooks/use-session';
 import { useUI } from '@/lib/ui';
-import { Sidebar } from '@/components/sidebar';
+import { pageMeta } from '@/lib/nav-lookup';
 import { rabs, errMsg, unitOf, type AreaUnit, type RabsMeta } from '@/lib/rabs-api';
+import { Avatar } from '@/components/shell-parts';
+import { PinButton } from '@/components/header';
+import { broadcastRabsMeta } from '@/components/sidebar';
 import { StatusBadge } from './ui';
 
 type MetaCtx = { meta: RabsMeta | null; can: (cap: string) => boolean; reload: () => Promise<void> };
@@ -28,7 +32,7 @@ const BOTTOM_NAV: BottomNavItem[] = [
   { href: '/rabs/jobs', label: 'Jobs', icon: Briefcase, match: (p) => p.startsWith('/rabs/jobs') },
   { href: '/rabs/new', label: 'New', icon: Plus, cap: 'customers' },
   { href: '/rabs/diary', label: 'Diary', icon: CalendarDays, cap: 'appointments' },
-  { href: '/rabs/work', label: 'My work', icon: HardHat, cap: 'fieldwork' },
+  { href: '/rabs/work', label: 'My work', icon: HardHat, cap: 'fieldwork' }
 ];
 
 export function RabsShell({ children }: { children: ReactNode }) {
@@ -40,7 +44,9 @@ export function RabsShell({ children }: { children: ReactNode }) {
 
   const load = useCallback(async () => {
     try {
-      setMeta(await rabs.get<RabsMeta>('/meta'));
+      const m = await rabs.get<RabsMeta>('/meta');
+      setMeta(m);
+      broadcastRabsMeta(m);
       setError(null);
     } catch (e) {
       setError(errMsg(e));
@@ -71,14 +77,12 @@ export function RabsShell({ children }: { children: ReactNode }) {
 
   return (
     <Ctx.Provider value={{ meta, can, reload: load }}>
-      <div className="min-h-screen bg-muted/40 dark:bg-background">
-        <Sidebar rabsCaps={meta?.me.permissions ?? null} />
-
-        <div className="w-full min-w-0 max-w-full overflow-x-clip lg:pl-[280px]">
+      <div className="min-h-screen app-surface">
+        <div className="flex flex-col min-w-0 app-main">
           <TopBar fieldOnly={fieldOnly} />
-          <main className="w-full min-w-0 max-w-6xl mx-auto px-3 md:px-6 py-4 md:py-6 pb-28 lg:pb-10">
+          <main className="w-full min-w-0 max-w-6xl mx-auto px-4 md:px-6 py-5 md:py-7 pb-28 lg:pb-10">
             {error ? (
-              <div className="rounded-2xl border border-red-200 bg-red-50 text-red-700 p-4 text-sm">
+              <div className="rounded-2xl border border-red-200 bg-red-50 text-red-700 p-4 text-sm dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-300">
                 {error}{' '}
                 <button className="underline font-semibold" onClick={load}>
                   Try again
@@ -107,9 +111,9 @@ export function RabsShell({ children }: { children: ReactNode }) {
                       <Plus size={24} />
                     </span>
                   ) : (
-                    <n.icon size={22} className={active ? 'text-[#A31F24]' : 'text-muted-foreground'} />
+                    <n.icon size={22} className={active ? 'text-primary' : 'text-muted-foreground'} />
                   )}
-                  <span className={clsx('max-w-full truncate text-[11px] font-medium', active ? 'text-[#A31F24]' : 'text-muted-foreground')}>
+                  <span className={clsx('max-w-full truncate text-[11px] font-medium', active ? 'text-primary' : 'text-muted-foreground')}>
                     {n.label}
                   </span>
                 </Link>
@@ -124,12 +128,18 @@ export function RabsShell({ children }: { children: ReactNode }) {
 
 function TopBar({ fieldOnly }: { fieldOnly: boolean }) {
   const router = useRouter();
+  const pathname = usePathname();
   const { toggleSidebar } = useUI();
+  const { session } = useSession();
+  const { resolvedTheme, setTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [loading, setLoading] = useState(false);
   const [res, setRes] = useState<{ jobs: any[]; customersWithoutJobs: any[] } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => setMounted(true), []);
 
   useEffect(() => {
     if (timer.current) clearTimeout(timer.current);
@@ -155,25 +165,22 @@ function TopBar({ fieldOnly }: { fieldOnly: boolean }) {
     router.push(href);
   };
 
+  const pinPath = pageMeta(pathname)?.path ?? null;
+
   return (
-    <header className="sticky top-0 z-20 max-w-full bg-card/90 backdrop-blur border-b border-border">
-      <div className="mx-auto flex h-16 w-full min-w-0 max-w-6xl items-center gap-2.5 px-3 md:gap-3 md:px-6">
+    <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2.5 border-b border-border/80 bg-background/80 px-4 backdrop-blur-xl supports-[backdrop-filter]:bg-background/70 md:px-6 lg:rounded-t-[14px]">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <button
           type="button"
           onClick={() => toggleSidebar(true)}
-          className="lg:hidden h-10 w-10 rounded-xl border border-border flex items-center justify-center text-foreground hover:bg-muted shrink-0"
+          className="-ml-1.5 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:hidden"
           aria-label="Open menu"
         >
           <Menu size={19} />
         </button>
 
-        <Link href="/rabs" className="lg:hidden shrink-0">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/brand/rabs-circle.png" alt="RABS" className="h-9 w-9 rounded-full ring-1 ring-[#D4AF37]" />
-        </Link>
-
-        <div className="relative min-w-0 flex-1">
-          <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+        <div className="relative min-w-0 flex-1 max-w-2xl">
+          <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
             value={q}
             onChange={(e) => {
@@ -186,13 +193,13 @@ function TopBar({ fieldOnly }: { fieldOnly: boolean }) {
               if (e.key === 'Escape') setOpen(false);
             }}
             placeholder={fieldOnly ? 'Search my jobs' : 'Search customer, phone, postcode, job #…'}
-            className="w-full min-w-0 h-11 rounded-xl border border-border bg-background pl-10 pr-3 text-sm focus:outline-none focus:ring-2 focus:ring-brand/40"
+            className="input h-9 w-full min-w-0 pl-9 pr-3 text-[13.5px]"
             aria-label="Search"
           />
           {open && q.trim().length >= 2 && (
             <>
               <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-              <div className="absolute z-40 mt-2 w-full max-h-[70vh] overflow-y-auto rounded-2xl border border-border bg-card shadow-2xl">
+              <div className="absolute z-40 mt-2 w-full max-h-[70vh] overflow-y-auto rounded-2xl border border-border bg-popover shadow-elev-3">
                 {loading && !res && <div className="p-4 text-sm text-muted-foreground">Searching…</div>}
                 {res && res.jobs.length === 0 && res.customersWithoutJobs.length === 0 && (
                   <div className="p-4 text-sm text-muted-foreground">No matches for “{q}”.</div>
@@ -221,13 +228,29 @@ function TopBar({ fieldOnly }: { fieldOnly: boolean }) {
                     className="w-full text-left px-4 py-3 text-sm border-t border-border/60 hover:bg-muted"
                   >
                     {c.name} · <span className="text-muted-foreground">{c.phone || c.address}</span>
-                    <span className="block text-xs text-brand font-semibold">No job yet — start a new enquiry</span>
+                    <span className="block text-xs text-primary font-semibold">No job yet — start a new enquiry</span>
                   </button>
                 ))}
               </div>
             </>
           )}
         </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1">
+        {pinPath && <PinButton path={pinPath} />}
+        <button
+          type="button"
+          onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          aria-label="Toggle theme"
+          title="Toggle theme"
+        >
+          {mounted && resolvedTheme === 'dark' ? <Sun size={16} /> : <MoonStar size={16} />}
+        </button>
+        <Link href="/profile" className="ml-0.5 lg:hidden" aria-label="Profile">
+          <Avatar user={session?.user} size={28} />
+        </Link>
       </div>
     </header>
   );

@@ -5,9 +5,9 @@ import { useEffect, type ReactNode, type ButtonHTMLAttributes } from 'react';
 import clsx from 'clsx';
 
 export const inputCls =
-  'w-full h-12 rounded-xl border border-border bg-background px-3 text-base text-foreground placeholder:text-muted-foreground/70 focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-brand disabled:opacity-60';
+  'w-full h-11 rounded-[10px] border border-input bg-card px-3 text-sm text-foreground shadow-xs placeholder:text-muted-foreground/75 focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/15 disabled:opacity-60 transition-[border-color,box-shadow] duration-150';
 export const textareaCls =
-  'w-full min-h-[88px] rounded-xl border border-border bg-background px-3 py-2.5 text-base text-foreground placeholder:text-muted-foreground/70 focus:outline-none focus:ring-2 focus:ring-brand/40 focus:border-brand';
+  'w-full min-h-[88px] rounded-[10px] border border-input bg-card px-3 py-2.5 text-sm text-foreground shadow-xs placeholder:text-muted-foreground/75 focus:outline-none focus:border-primary focus:ring-4 focus:ring-primary/15 transition-[border-color,box-shadow] duration-150';
 
 type BtnProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'success';
@@ -23,15 +23,15 @@ export function Btn({ variant = 'primary', size = 'md', loading, icon, className
       {...rest}
       disabled={disabled || loading}
       className={clsx(
-        'inline-flex items-center justify-center gap-2 rounded-xl font-semibold transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none select-none',
-        size === 'sm' && 'h-9 px-3 text-sm',
-        size === 'md' && 'h-11 px-4 text-sm',
-        size === 'lg' && 'h-14 px-6 text-base',
-        variant === 'primary' && 'bg-brand text-white hover:bg-brand-600 shadow-sm shadow-brand/30',
-        variant === 'success' && 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm',
-        variant === 'secondary' && 'border border-border bg-background hover:bg-muted text-foreground',
-        variant === 'danger' && 'bg-red-600 text-white hover:bg-red-700',
-        variant === 'ghost' && 'hover:bg-muted text-foreground',
+        'inline-flex items-center justify-center gap-2 font-medium transition active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none select-none',
+        size === 'sm' && 'h-8 px-3 rounded-[9px] text-[13px]',
+        size === 'md' && 'h-10 px-4 rounded-[10px] text-sm',
+        size === 'lg' && 'h-12 px-5 rounded-xl text-base font-semibold',
+        variant === 'primary' && 'bg-primary text-primary-foreground hover:bg-zaam-600 shadow-xs',
+        variant === 'success' && 'bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs',
+        variant === 'secondary' && 'border border-input bg-card hover:bg-accent text-foreground shadow-xs',
+        variant === 'danger' && 'bg-destructive text-destructive-foreground hover:opacity-90 shadow-xs',
+        variant === 'ghost' && 'hover:bg-accent text-muted-foreground hover:text-foreground',
         className
       )}
     >
@@ -48,12 +48,12 @@ export function NextActionButton({ label, onClick, loading, sub }: { label: stri
       type="button"
       onClick={onClick}
       disabled={loading}
-      className="w-full rounded-2xl bg-brand text-white shadow-lg shadow-brand/30 hover:bg-brand-600 active:scale-[0.99] transition px-6 py-5 text-left disabled:opacity-60"
+      className="w-full rounded-2xl bg-primary text-primary-foreground shadow-elev-2 hover:bg-zaam-600 active:scale-[0.99] transition px-6 py-5 text-left disabled:opacity-60"
     >
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
           <div className="text-xs uppercase tracking-widest text-white/75 font-medium">Next step</div>
-          <div className="text-xl md:text-2xl font-extrabold tracking-tight break-words">NEXT: {label}</div>
+          <div className="text-xl md:text-2xl font-display font-bold tracking-tight break-words">NEXT: {label}</div>
           {sub && <div className="text-sm text-white/85 mt-0.5">{sub}</div>}
         </div>
         <div className="h-12 w-12 shrink-0 rounded-full bg-white/20 flex items-center justify-center text-2xl">
@@ -77,10 +77,10 @@ export function StatusBadge({ label, color, textColor, size = 'md', className }:
 
 export function Card({ title, actions, children, className, pad = true }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string; pad?: boolean }) {
   return (
-    <section className={clsx('rounded-2xl border border-border bg-card shadow-sm', className)}>
+    <section className={clsx('rounded-card border border-border bg-card shadow-card', className)}>
       {(title || actions) && (
         <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-2">
-          <h2 className="text-sm font-bold uppercase tracking-wide text-muted-foreground">{title}</h2>
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{title}</h2>
           {actions && <div className="flex items-center gap-2">{actions}</div>}
         </div>
       )}
@@ -90,13 +90,12 @@ export function Card({ title, actions, children, className, pad = true }: { titl
 }
 
 export function Field({ label, hint, error, children, className, group }: { label: string; hint?: string; error?: string; children: ReactNode; className?: string; group?: boolean }) {
-  // `group` is for fields made of several buttons: a <label> wrapper would forward clicks to the first button.
   const Wrap = (group ? 'div' : 'label') as 'label';
   return (
     <Wrap className={clsx('block min-w-0', className)} {...(group ? { role: 'group', 'aria-label': label } : {})}>
-      <span className="block text-sm font-semibold text-foreground mb-1.5">{label}</span>
+      <span className="block text-[13px] font-medium text-foreground mb-1.5">{label}</span>
       {children}
-      {error ? <span className="block text-xs text-red-600 mt-1">{error}</span> : hint ? <span className="block text-xs text-muted-foreground mt-1">{hint}</span> : null}
+      {error ? <span className="block text-xs text-destructive mt-1">{error}</span> : hint ? <span className="block text-xs text-muted-foreground mt-1">{hint}</span> : null}
     </Wrap>
   );
 }
@@ -122,17 +121,17 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
   }, [open, onClose]);
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center">
-      <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <div className={clsx('relative w-full bg-card rounded-t-3xl md:rounded-2xl shadow-2xl max-h-[92vh] flex flex-col', wide ? 'md:max-w-3xl' : 'md:max-w-lg')}>
+    <div className="fixed inset-0 z-50 flex items-end md:items-center justify-center p-0 md:p-4">
+      <div className="absolute inset-0 bg-black/40 backdrop-blur-[2px]" onClick={onClose} />
+      <div className={clsx('relative w-full bg-popover border border-border rounded-t-3xl md:rounded-2xl shadow-elev-3 max-h-[92vh] flex flex-col animate-scale-in', wide ? 'md:max-w-3xl' : 'md:max-w-lg')}>
         <div className="flex items-center justify-between px-5 py-4 border-b border-border">
-          <h3 className="text-lg font-bold">{title}</h3>
-          <button onClick={onClose} className="p-2 -mr-2 rounded-lg hover:bg-muted" aria-label="Close">
-            <X size={20} />
+          <h3 className="text-base font-semibold">{title}</h3>
+          <button onClick={onClose} className="p-1.5 -mr-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-accent" aria-label="Close">
+            <X size={18} />
           </button>
         </div>
         <div className="px-5 py-4 overflow-y-auto space-y-4">{children}</div>
-        {footer && <div className="px-5 py-4 border-t border-border flex flex-wrap gap-2 justify-end">{footer}</div>}
+        {footer && <div className="px-5 py-3.5 border-t border-border bg-muted/30 flex flex-wrap gap-2 justify-end">{footer}</div>}
       </div>
     </div>
   );
@@ -147,13 +146,13 @@ export function ProgressBar({ steps, index, closed }: { steps: Array<{ key: stri
           const current = i === index && !closed;
           return (
             <li key={s.key} className="flex-1 min-w-0 flex flex-col items-center relative">
-              {i > 0 && <span className={clsx('absolute top-3 md:top-3.5 right-1/2 w-full h-1 -z-0', i <= index ? 'bg-brand' : 'bg-border')} />}
+              {i > 0 && <span className={clsx('absolute top-3 md:top-3.5 right-1/2 w-full h-1 -z-0', i <= index ? 'bg-primary' : 'bg-border')} />}
               <span
                 className={clsx(
                   'relative z-10 h-6 w-6 md:h-8 md:w-8 rounded-full flex items-center justify-center text-[10px] md:text-xs font-bold border-2',
-                  done && 'bg-brand border-brand text-white',
-                  current && 'bg-background border-brand text-brand ring-4 ring-brand/20',
-                  !done && !current && 'bg-background border-border text-muted-foreground'
+                  done && 'bg-primary border-primary text-primary-foreground',
+                  current && 'bg-card border-primary text-primary ring-4 ring-primary/20',
+                  !done && !current && 'bg-card border-border text-muted-foreground'
                 )}
               >
                 {done ? <Check size={16} /> : i + 1}
@@ -169,7 +168,7 @@ export function ProgressBar({ steps, index, closed }: { steps: Array<{ key: stri
 
 export function Tabs<T extends string>({ tabs, value, onChange, wrap }: { tabs: Array<{ key: T; label: string }>; value: T; onChange: (v: T) => void; wrap?: boolean }) {
   return (
-    <div className={clsx('flex gap-1 rounded-xl bg-muted p-1', wrap ? 'flex-wrap' : 'overflow-x-auto')} role="tablist">
+    <div className={clsx('flex gap-1 rounded-[10px] bg-muted p-1', wrap ? 'flex-wrap' : 'overflow-x-auto')} role="tablist">
       {tabs.map((t) => (
         <button
           key={t.key}
@@ -177,7 +176,7 @@ export function Tabs<T extends string>({ tabs, value, onChange, wrap }: { tabs: 
           role="tab"
           aria-selected={value === t.key}
           onClick={() => onChange(t.key)}
-          className={clsx('px-3.5 h-9 rounded-lg text-sm font-semibold whitespace-nowrap transition', value === t.key ? 'bg-background shadow text-foreground' : 'text-muted-foreground hover:text-foreground')}
+          className={clsx('px-3.5 h-8 rounded-lg text-[13px] font-medium whitespace-nowrap transition', value === t.key ? 'bg-card shadow-xs text-foreground' : 'text-muted-foreground hover:text-foreground')}
         >
           {t.label}
         </button>
@@ -200,10 +199,10 @@ export function Toggle({ checked, onChange, label }: { checked: boolean; onChang
     <button
       type="button"
       onClick={() => onChange(!checked)}
-      className={clsx('flex items-center gap-3 w-full text-left rounded-xl border px-3 py-3 transition', checked ? 'border-brand bg-brand/5' : 'border-border bg-background')}
+      className={clsx('flex items-center gap-3 w-full text-left rounded-[10px] border px-3 py-2.5 transition', checked ? 'border-primary bg-primary/5' : 'border-input bg-card')}
     >
-      <span className={clsx('h-6 w-6 shrink-0 rounded-md border-2 flex items-center justify-center', checked ? 'bg-brand border-brand text-white' : 'border-border')}>
-        {checked && <Check size={16} />}
+      <span className={clsx('h-5 w-5 shrink-0 rounded-md border-2 flex items-center justify-center', checked ? 'bg-primary border-primary text-primary-foreground' : 'border-border')}>
+        {checked && <Check size={14} />}
       </span>
       <span className="flex-1 text-sm">{label}</span>
     </button>

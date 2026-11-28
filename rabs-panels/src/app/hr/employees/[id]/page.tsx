@@ -2,7 +2,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { useSession } from '@/hooks/use-session';
 import { useApiAccess } from '@/hooks/use-api-access';
@@ -315,8 +314,7 @@ export default function Employee360Page() {
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col min-w-0 lg:ml-[280px]">
+      <div className="flex flex-col min-w-0 app-main">
         <Header title="HR · Employee 360" />
         <main className="p-6 md:p-8 space-y-6">
           <Link href="/hr/employees" className="inline-flex items-center gap-1.5 text-sm text-brand hover:underline">

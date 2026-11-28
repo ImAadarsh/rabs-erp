@@ -1,7 +1,6 @@
 'use client';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Sidebar } from '@/components/sidebar';
 import { Header } from '@/components/header';
 import { RichDataTable } from '@/components/rich-data-table';
 import { useSession } from '@/hooks/use-session';
@@ -10,9 +9,11 @@ import { useApiAccess } from '@/hooks/use-api-access';
 import {
   listPayrollRuns, createPayrollRun, listPayrollLines, listPayslips,
   listTaxDocuments, createTaxDocument, listEmployees, listBusinessUnits,
+  calculatePayrollRun,
 } from '@/lib/api';
 import { employeeName, formatDate, formatMoney, hrApiError, isApiMissing, statusBadgeClass } from '@/lib/hr-utils';
 import { HrModal, HrField, HrModalActions, hrInputClass } from '@/components/hr/hr-modal';
+import { SearchableSelect } from '@/components/searchable-select';
 import { toast } from 'sonner';
 import { ColumnDef } from '@tanstack/react-table';
 import { DollarSign, FileText, Plus } from 'lucide-react';
@@ -24,6 +25,7 @@ export default function PayrollPage() {
   const { can } = useApiAccess();
   const canCreateRun = can('POST', '/api/hr/payroll-runs');
   const canCreateTaxDoc = can('POST', '/api/hr/tax-documents');
+  const canCalculate = can('POST', '/api/hr/payroll-runs/:id/calculate');
   const [tab, setTab] = useState<'runs' | 'payslips' | 'tax'>('runs');
   const [loading, setLoading] = useState(true);
   const [runs, setRuns] = useState<any[]>([]);
@@ -126,6 +128,20 @@ export default function PayrollPage() {
     })();
   }, [selectedRun]);
 
+  async function onCalculate(runId: string) {
+    setSaving(true);
+    try {
+      const res = await calculatePayrollRun(runId, { createPayslips: true });
+      toast.success(res?.data?.note || 'Illustrative calculate complete (not HMRC-certified)');
+      void load();
+      setSelectedRun(runId);
+    } catch (err) {
+      toast.error(hrApiError(err, 'Calculate failed'));
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function onCreate(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
@@ -191,17 +207,28 @@ export default function PayrollPage() {
       id: 'open',
       header: '',
       cell: ({ row }) => (
-        <button type="button" className="text-xs text-brand hover:underline" onClick={() => setSelectedRun(row.original.id)}>
-          Lines
-        </button>
+        <div className="flex items-center gap-2">
+          <button type="button" className="text-xs text-brand hover:underline" onClick={() => setSelectedRun(row.original.id)}>
+            Lines
+          </button>
+          {canCalculate && ['draft', 'calculated'].includes(String(row.original.status || 'draft')) && (
+            <button
+              type="button"
+              disabled={saving}
+              className="text-xs text-muted-foreground hover:text-foreground underline-offset-2 hover:underline disabled:opacity-50"
+              onClick={() => void onCalculate(row.original.id)}
+            >
+              Calculate
+            </button>
+          )}
+        </div>
       ),
     },
-  ], []);
+  ], [canCalculate, saving]);
 
   return (
     <div className="min-h-screen app-surface">
-      <Sidebar />
-      <div className="flex flex-col min-w-0 lg:ml-[280px]">
+      <div className="flex flex-col min-w-0 app-main">
         <Header title="HR · Payroll" />
         <main className="p-6 md:p-8 space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -234,53 +261,108 @@ export default function PayrollPage() {
             )}
           </div>
 
-          <p className="text-xs text-muted-foreground">
-            PAYE / NI figures are operational support for UK payroll — not a certified HMRC RTI submission.
-          </p>
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-3 text-xs text-amber-800 dark:text-amber-200 flex flex-wrap items-center justify-between gap-3">
+            <p>
+              <strong>Illustrative / manual until an HMRC RTI provider is configured.</strong> PAYE / NI figures are operational estimates — not a certified HMRC FPS/EPS submission.
+            </p>
+          </div>
 
-          {tab === 'runs' && (
+          {loading ? (
+            <div className="p-8 text-center rounded-2xl border border-border bg-card animate-pulse text-sm text-muted-foreground">
+              Loading payroll…
+            </div>
+          ) : tab === 'runs' ? (
             <>
               <RichDataTable columns={runColumns} data={runs} searchPlaceholder="Search runs…" />
               {selectedRun && (
-                <section className="glass-panel rounded-2xl border border-border/50 overflow-hidden">
-                  <div className="px-5 py-3 border-b border-border/40 flex justify-between">
-                    <span className="font-semibold text-sm">Payroll lines</span>
-                    <button type="button" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => setSelectedRun(null)}>Close</button>
-                  </div>
-                  {lines.length === 0 && <div className="p-6 text-sm text-muted-foreground">No lines for this run.</div>}
-                  {lines.map((l: any) => (
-                    <div key={l.id} className="px-5 py-3 border-b border-border/30 last:border-0 text-sm grid grid-cols-2 md:grid-cols-5 gap-2">
-                      <div className="font-medium">{employeeName(l.employee)}</div>
-                      <div>Gross {formatMoney(l.grossPay)}</div>
-                      <div>PAYE {formatMoney(l.taxDeduction)}</div>
-                      <div>NI {formatMoney(l.nationalInsurance)}</div>
-                      <div>Pension {formatMoney(l.pensionDeduction)}</div>
+                <section className="glass-panel rounded-2xl border border-border/50 overflow-hidden mt-6">
+                  <div className="px-5 py-4 border-b border-border/40 flex items-center justify-between gap-3 flex-wrap">
+                    <div>
+                      <span className="font-semibold text-sm">Payroll Run Breakdown</span>
+                      <span className="text-xs text-muted-foreground ml-2">({lines.length} employee lines)</span>
                     </div>
-                  ))}
+                    <div className="flex items-center gap-3">
+                      {canCalculate && (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          className="text-xs font-medium text-brand hover:underline disabled:opacity-50"
+                          onClick={() => void onCalculate(selectedRun)}
+                        >
+                          Run illustrative calculate
+                        </button>
+                      )}
+                      <button type="button" className="text-xs text-muted-foreground hover:text-foreground font-medium" onClick={() => setSelectedRun(null)}>Close</button>
+                    </div>
+                  </div>
+                  {lines.length === 0 ? (
+                    <div className="p-6 text-sm text-muted-foreground">
+                      No lines for this run yet. Click <strong>Calculate</strong> to generate illustrative employee payroll lines.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-sm">
+                        <thead className="bg-muted/40 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                          <tr>
+                            <th className="px-5 py-3">Employee</th>
+                            <th className="px-5 py-3">Gross Pay</th>
+                            <th className="px-5 py-3">PAYE Tax</th>
+                            <th className="px-5 py-3">Employee NI</th>
+                            <th className="px-5 py-3">Pension</th>
+                            <th className="px-5 py-3">Net Pay</th>
+                            <th className="px-5 py-3">Employer Costs</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border/20">
+                          {lines.map((l: any) => (
+                            <tr key={l.id} className="hover:bg-muted/20">
+                              <td className="px-5 py-3.5 font-medium">
+                                <div>{employeeName(l.employee)}</div>
+                                <div className="text-xs text-muted-foreground">{l.employee?.jobTitle || l.notes || '—'}</div>
+                              </td>
+                              <td className="px-5 py-3.5 font-medium">{formatMoney(l.grossPay)}</td>
+                              <td className="px-5 py-3.5 text-rose-600 font-mono">-{formatMoney(l.taxDeduction)}</td>
+                              <td className="px-5 py-3.5 text-rose-600 font-mono">-{formatMoney(l.nationalInsurance)}</td>
+                              <td className="px-5 py-3.5 text-rose-600 font-mono">-{formatMoney(l.pensionDeduction)}</td>
+                              <td className="px-5 py-3.5 font-bold text-brand">
+                                {formatMoney(l.netPay ?? (Number(l.grossPay) - Number(l.taxDeduction || 0) - Number(l.nationalInsurance || 0) - Number(l.pensionDeduction || 0)))}
+                              </td>
+                              <td className="px-5 py-3.5 text-xs text-muted-foreground">
+                                NI: {formatMoney(l.employerNi)} · Pen: {formatMoney(l.employerPension)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </section>
               )}
             </>
-          )}
-
-          {tab === 'payslips' && (
+          ) : tab === 'payslips' ? (
             <div className="glass-panel rounded-2xl border border-border/50 overflow-hidden">
               {payslips.length === 0 && <div className="p-8 text-center text-sm text-muted-foreground">No payslips yet.</div>}
               {payslips.map((p: any) => (
-                <div key={p.id} className="px-5 py-3 border-b border-border/30 last:border-0 flex justify-between gap-3 text-sm">
+                <div key={p.id} className="px-5 py-4 border-b border-border/30 last:border-0 flex items-center justify-between gap-3 text-sm">
                   <div>
-                    <div className="font-medium">{employeeName(p.employee)}</div>
-                    <div className="text-xs text-muted-foreground">{p.periodLabel || p.payrollRun?.payrollNumber || '—'}</div>
+                    <div className="font-semibold text-base">{employeeName(p.employee)}</div>
+                    <div className="text-xs text-muted-foreground mt-0.5">
+                      {p.periodLabel || (p.payPeriodStart ? `${formatDate(p.payPeriodStart)} – ${formatDate(p.payPeriodEnd)} (${p.taxYear || '2026/27'})` : p.payrollRun?.payrollNumber || 'Monthly Period')}
+                      {p.grossPay != null && <span className="ml-2 font-medium">· Gross {formatMoney(p.grossPay)}</span>}
+                    </div>
                   </div>
                   <div className="text-right">
-                    <div className="font-semibold text-brand">{formatMoney(p.netPay ?? p.net)}</div>
-                    {p.payslipUrl && <a href={p.payslipUrl} target="_blank" rel="noreferrer" className="text-xs text-brand hover:underline">Open</a>}
+                    <div className="font-bold text-base text-brand">{formatMoney(p.netPay ?? p.net)}</div>
+                    {(p.documentUrl || p.payslipUrl) && (
+                      <a href={p.documentUrl || p.payslipUrl} target="_blank" rel="noreferrer" className="text-xs text-brand font-semibold hover:underline inline-flex items-center gap-1 mt-0.5">
+                        Download / View Payslip →
+                      </a>
+                    )}
                   </div>
                 </div>
               ))}
             </div>
-          )}
-
-          {tab === 'tax' && (
+          ) : (
             <div className="glass-panel rounded-2xl border border-border/50 overflow-hidden">
               {taxDocs.length === 0 && <div className="p-8 text-center text-sm text-muted-foreground">P45/P60 library empty — add documents when ready.</div>}
               {taxDocs.map((d: any) => (
@@ -302,10 +384,12 @@ export default function PayrollPage() {
           <HrField label="Payroll number"><input className={hrInputClass} required value={form.payrollNumber} onChange={(e) => setForm({ ...form, payrollNumber: e.target.value })} placeholder="PR-2026-03" /></HrField>
           {bus.length > 0 && (
             <HrField label="Business unit">
-              <select className={hrInputClass} value={form.businessUnitId} onChange={(e) => setForm({ ...form, businessUnitId: e.target.value })}>
-                <option value="">All</option>
-                {bus.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </select>
+              <SearchableSelect
+                value={form.businessUnitId == null ? '' : String(form.businessUnitId)}
+                onChange={(v: string) => setForm({ ...form, businessUnitId: v })}
+                options={bus.map((b) => ({ value: String(b.id), label: `${b.name}` }))}
+                emptyLabel="All"
+              />
             </HrField>
           )}
           <div className="grid grid-cols-2 gap-3">
@@ -320,10 +404,13 @@ export default function PayrollPage() {
       <HrModal open={taxOpen} onClose={() => setTaxOpen(false)} title="Add P45 / P60" icon={FileText}>
         <form onSubmit={onTax} className="space-y-4">
           <HrField label="Employee">
-            <select className={hrInputClass} required value={taxForm.employeeId} onChange={(e) => setTaxForm({ ...taxForm, employeeId: e.target.value })}>
-              <option value="">Select…</option>
-              {employees.map((e) => <option key={e.id} value={e.id}>{employeeName(e)}</option>)}
-            </select>
+            <SearchableSelect
+              value={taxForm.employeeId == null ? '' : String(taxForm.employeeId)}
+              onChange={(v: string) => setTaxForm({ ...taxForm, employeeId: v })}
+              options={employees.map((e) => ({ value: String(e.id), label: `${employeeName(e)}` }))}
+              emptyLabel="Select…"
+              required
+            />
           </HrField>
           <HrField label="Type">
             <select className={hrInputClass} value={taxForm.documentType} onChange={(e) => setTaxForm({ ...taxForm, documentType: e.target.value })}>
