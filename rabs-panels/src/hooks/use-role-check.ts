@@ -5,10 +5,10 @@ import { toast } from 'sonner';
 
 /**
  * Hook to check if user has required roles.
- * Redirects to /modules if user doesn't have required roles.
+ * Redirects to /rabs if user doesn't have required roles.
  * Redirects to /login only when hydration is done and there is no session.
  */
-export function useRoleCheck(requiredRoles: string[], redirectTo = '/modules') {
+export function useRoleCheck(requiredRoles: string[], redirectTo = '/rabs') {
   const { session, hydrated } = useSession();
   const router = useRouter();
   const [hasAccess, setHasAccess] = useState(false);

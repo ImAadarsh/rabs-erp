@@ -59,7 +59,7 @@ export function PageAccessGuard({ children }: { children: ReactNode }) {
               Your role does not include this page. Ask an administrator to grant it under IAM → Roles → Edit Pages.
             </p>
             <div className="mt-6 flex flex-wrap justify-center gap-3">
-              <Link href="/modules" className="btn btn-outline">Module Hub</Link>
+              <Link href="/rabs" className="btn btn-outline">RABS Dashboard</Link>
               {fallback && <Link href={fallback} className="btn btn-primary">Go to an allowed page</Link>}
             </div>
           </div>

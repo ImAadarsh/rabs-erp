@@ -429,10 +429,10 @@ export default function CrmAccount360Page() {
 
                 {tab === 'orders' && (
                   <EntityList empty="No recent orders." items={orders} render={(o: any) => (
-                    <Link href={`/orders/orders/${o.id}`} className="block hover:text-brand">
+                    <div>
                       <div className="font-medium font-mono text-xs">{o.orderNumber}</div>
                       <div className="text-sm">{formatMoney(o.total, o.currency)} · {o.status}</div>
-                    </Link>
+                    </div>
                   )} />
                 )}
               </div>

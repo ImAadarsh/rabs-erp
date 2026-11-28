@@ -324,7 +324,20 @@ export default function CustomersPage() {
                   </button>
                   {canCreate && (
                     <button
-                      onClick={() => setShowCreate(true)}
+                      onClick={() => {
+                        setEditing(null);
+                        setForm({
+                          email: '',
+                          phone: '',
+                          firstName: '',
+                          lastName: '',
+                          companyName: '',
+                          customerType: 'individual',
+                          tier: 'standard',
+                          status: 'active',
+                        });
+                        setShowCreate(true);
+                      }}
                       className="flex items-center gap-2 px-4 py-2 bg-brand text-white rounded-lg hover:bg-brand-600"
                     >
                       <Plus className="h-4 w-4" />

@@ -6,17 +6,59 @@ import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import {
-  Phone, MapPin, MessageCircle, Pencil, Ruler, FileText, Package, Hammer, Truck, Wallet, History, AlertTriangle, Printer, Plus, Paperclip, CalendarClock, CheckCircle2, RotateCcw, Trash2, UserPlus
+  Phone,
+  MapPin,
+  MessageCircle,
+  Pencil,
+  Ruler,
+  FileText,
+  Package,
+  Hammer,
+  Truck,
+  Wallet,
+  History,
+  AlertTriangle,
+  Printer,
+  Plus,
+  Paperclip,
+  CalendarClock,
+  CheckCircle2,
+  RotateCcw,
+  Trash2,
+  UserPlus,
+  Send,
+  Bell,
+  Camera,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useAreaUnit, useRabs } from '@/components/rabs/shell';
-import { Btn, Card, Empty, NextActionButton, ProgressBar, Row, Spinner, StatusBadge } from '@/components/rabs/ui';
-import { AcceptModal, AppointmentModal, BookingModal, CloseModal, ConvertModal, CustomerModal, DeleteJobModal, IssueModal, PaymentModal, VariationModal } from '@/components/rabs/job-modals';
+import { Btn, Card, Empty, NextActionButton, ProgressBar, Spinner, StatusBadge } from '@/components/rabs/ui';
+import {
+  AcceptModal,
+  AppointmentModal,
+  BookingModal,
+  CloseModal,
+  ConvertModal,
+  CustomerModal,
+  DeleteJobModal,
+  IssueModal,
+  PaymentModal,
+  VariationModal,
+} from '@/components/rabs/job-modals';
+import {
+  DepositModal,
+  JobDetailsModal,
+  NotifyCustomerModal,
+  PaymentRemindersModal,
+  SendDocModal,
+  ShippingModal,
+} from '@/components/rabs/job-extra-modals';
 import { Thumbs } from '@/components/rabs/thumbs';
-import { rabs, errMsg, gbp, fmtDate, fmtDateTime, num, areaBoth, UNIT_LABEL } from '@/lib/rabs-api';
+import { rabs, errMsg, gbp, fmtDate, fmtDateTime, num, areaBoth, areaText, UNIT_LABEL, type AreaUnit } from '@/lib/rabs-api';
 
 type ModalKind =
   | null
-  | { k: 'appointment' }
+  | { k: 'appointment'; existing?: any }
   | { k: 'payment'; mode: 'deposit' | 'balance' | 'any' }
   | { k: 'booking'; type: 'fitting' | 'delivery'; existing?: any }
   | { k: 'accept' }
@@ -25,7 +67,13 @@ type ModalKind =
   | { k: 'issue'; resolve?: boolean }
   | { k: 'variation' }
   | { k: 'close'; force: boolean }
-  | { k: 'customer' };
+  | { k: 'customer' }
+  | { k: 'deposit' }
+  | { k: 'shipping' }
+  | { k: 'details' }
+  | { k: 'notify' }
+  | { k: 'reminders' }
+  | { k: 'sendDoc'; kind: 'quote' | 'invoice'; targetId: string; label: string };
 
 const ACTION_CAP: Record<string, string> = {
   book_appointment: 'appointments',
@@ -41,8 +89,16 @@ const ACTION_CAP: Record<string, string> = {
   open_delivery: 'fieldwork',
   collect_balance: 'payments',
   close_job: 'payments',
-  resolve_issue: 'bookings'
+  resolve_issue: 'bookings',
 };
+
+const VISIT_STAGES = [
+  { key: 'dispatched', label: 'Dispatched' },
+  { key: 'arrived', label: 'Arrived' },
+  { key: 'measured', label: 'Measured' },
+  { key: 'work_in_progress', label: 'In progress' },
+  { key: 'completed', label: 'Completed' },
+] as const;
 
 export default function JobPage() {
   const { id } = useParams<{ id: string }>();
@@ -86,11 +142,33 @@ export default function JobPage() {
   if (error) return <div className="rounded-2xl bg-red-50 text-red-700 p-4 text-sm">{error}</div>;
   if (!agg) return <Spinner />;
 
-  const { job, customer, status, progress, nextAction, money, measurement, currentQuote, materials, bookings, payments, invoice, variations, appointments, timeline, documents } = agg;
+  const {
+    job,
+    customer,
+    status,
+    progress,
+    nextAction,
+    money,
+    shipping,
+    mediaStatus,
+    measurement,
+    currentQuote,
+    materials,
+    bookings,
+    payments,
+    invoice,
+    variations,
+    appointments,
+    timeline,
+    documents,
+  } = agg;
   const closed = !!job.closedAt;
   const activeBooking = (type: string) => bookings.find((b: any) => b.type === type && b.status !== 'cancelled' && b.status !== 'complete');
-  const roomCount = measurement?.rooms?.length ?? 0;
+  const roomCount = measurement?.rooms?.length ?? job.roomCount ?? 0;
   const office = can('customers');
+  const jobUnit: AreaUnit = job.areaUnit || defaultUnit;
+  const totalM2 = measurement?.totalAreaM2 ?? job.totalAreaM2 ?? 0;
+  const totalSqyd = measurement?.totalAreaSqyd ?? job.totalAreaSqyd ?? 0;
 
   const runNext = async () => {
     if (!nextAction) return;
@@ -101,7 +179,7 @@ export default function JobPage() {
         await act(() => rabs.post(`/jobs/${id}/measurement`));
         return router.push(`/rabs/jobs/${id}/measure`);
       case 'create_quote':
-        if (!roomCount || measurement.rooms.some((r: any) => !r.productId)) return router.push(`/rabs/jobs/${id}/measure`);
+        if (!roomCount || measurement?.rooms?.some((r: any) => !r.productId)) return router.push(`/rabs/jobs/${id}/measure`);
         {
           const q = await act(() => rabs.post(`/jobs/${id}/quotes`));
           if (q) router.push(`/rabs/jobs/${id}/quote`);
@@ -156,6 +234,10 @@ export default function JobPage() {
     if (fileRef.current) fileRef.current.value = '';
   };
 
+  const requiredMediaStages = mediaStatus
+    ? Object.values(mediaStatus).filter((m: any) => m && m.required)
+    : [];
+
   return (
     <div className="space-y-4">
       {/* Header */}
@@ -165,14 +247,20 @@ export default function JobPage() {
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-xl md:text-2xl font-extrabold tracking-tight truncate">{customer.name}</h1>
               {office && (
-                <button onClick={() => setModal({ k: 'customer' })} className="p-2.5 rounded-lg hover:bg-muted text-muted-foreground" aria-label="Edit customer">
-                  <Pencil size={15} />
-                </button>
+                <>
+                  <button onClick={() => setModal({ k: 'customer' })} className="p-2 rounded-lg hover:bg-muted text-muted-foreground" aria-label="Edit customer" title="Edit customer">
+                    <Pencil size={15} />
+                  </button>
+                  <button onClick={() => setModal({ k: 'details' })} className="p-2 rounded-lg hover:bg-muted text-muted-foreground" aria-label="Edit job details" title="Job details & preferences">
+                    <SlidersHorizontal size={15} />
+                  </button>
+                </>
               )}
             </div>
             <div className="text-sm text-muted-foreground">
               {job.jobNumber}
               {job.title ? ` · ${job.title}` : ''}
+              {job.paymentDueDate ? ` · Payment due ${fmtDate(job.paymentDueDate)}` : ''}
             </div>
           </div>
           <StatusBadge label={status.label} color={status.color} textColor={status.textColor} />
@@ -187,6 +275,15 @@ export default function JobPage() {
             <a href={`https://wa.me/${waPhone}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl border border-border text-sm font-semibold hover:bg-muted">
               <MessageCircle size={15} /> WhatsApp
             </a>
+          )}
+          {office && (
+            <button
+              type="button"
+              onClick={() => setModal({ k: 'notify' })}
+              className="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl border border-border text-sm font-semibold hover:bg-muted"
+            >
+              <Send size={14} /> Notify customer
+            </button>
           )}
           {agg.siteAddress && (
             <a href={mapUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 h-10 px-3 rounded-xl border border-border text-sm hover:bg-muted max-w-full">
@@ -240,16 +337,39 @@ export default function JobPage() {
                 </span>
               }
               actions={
-                can('payments') && !closed && job.convertedAt ? (
-                  <Btn size="sm" variant="secondary" icon={<Plus size={14} />} onClick={() => setModal({ k: 'payment', mode: 'any' })}>
-                    Payment
-                  </Btn>
-                ) : null
+                <div className="flex flex-wrap gap-1.5">
+                  {can('payments') && !closed && (
+                    <Btn size="sm" variant="secondary" onClick={() => setModal({ k: 'deposit' })}>
+                      Deposit rule
+                    </Btn>
+                  )}
+                  {office && (
+                    <Btn size="sm" variant="secondary" icon={<Bell size={13} />} onClick={() => setModal({ k: 'reminders' })}>
+                      Reminders
+                    </Btn>
+                  )}
+                  {can('payments') && !closed && job.convertedAt && (
+                    <Btn size="sm" variant="secondary" icon={<Plus size={14} />} onClick={() => setModal({ k: 'payment', mode: 'any' })}>
+                      Payment
+                    </Btn>
+                  )}
+                </div>
               }
             >
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <MoneyBox label="Job total" value={gbp(money.total || currentQuote?.quote?.total)} />
-                <MoneyBox label="Deposit" value={gbp(money.depositRequired)} tone={money.depositMet ? 'ok' : 'warn'} sub={money.depositRequired > 0 ? (money.depositMet ? 'Paid' : 'Outstanding') : 'Not required'} />
+                <MoneyBox
+                  label="Deposit"
+                  value={gbp(money.depositRequired)}
+                  tone={money.depositMet ? 'ok' : 'warn'}
+                  sub={
+                    money.depositRequired > 0
+                      ? money.depositMet
+                        ? 'Paid'
+                        : `Outstanding · ${money.depositMode === 'fixed' ? 'Fixed' : `${money.depositPercent ?? 50}%`}`
+                      : 'Not required'
+                  }
+                />
                 <MoneyBox label="Paid" value={gbp(money.paid)} />
                 <MoneyBox label="Balance" value={gbp(money.balance)} tone={money.balance > 0 ? 'warn' : 'ok'} />
               </div>
@@ -270,14 +390,38 @@ export default function JobPage() {
               )}
               <div className="flex flex-wrap gap-2 mt-3">
                 {currentQuote && (
-                  <Link href={`/rabs/jobs/${id}/print?doc=quote`} target="_blank" className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-border text-sm font-semibold hover:bg-muted">
-                    <Printer size={14} /> Quote PDF
-                  </Link>
+                  <>
+                    <Link href={`/rabs/jobs/${id}/print?doc=quote`} target="_blank" className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-border text-sm font-semibold hover:bg-muted">
+                      <Printer size={14} /> Quote PDF
+                    </Link>
+                    {can('quotes') && (
+                      <Btn
+                        size="sm"
+                        variant="secondary"
+                        icon={<Send size={13} />}
+                        onClick={() => setModal({ k: 'sendDoc', kind: 'quote', targetId: currentQuote.quote.id, label: currentQuote.quote.quoteNumber })}
+                      >
+                        Send Quote
+                      </Btn>
+                    )}
+                  </>
                 )}
                 {invoice ? (
-                  <Link href={`/rabs/jobs/${id}/print?doc=invoice`} target="_blank" className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-border text-sm font-semibold hover:bg-muted">
-                    <Printer size={14} /> Invoice {invoice.invoiceNumber}
-                  </Link>
+                  <>
+                    <Link href={`/rabs/jobs/${id}/print?doc=invoice`} target="_blank" className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl border border-border text-sm font-semibold hover:bg-muted">
+                      <Printer size={14} /> Invoice {invoice.invoiceNumber}
+                    </Link>
+                    {can('invoices') && (
+                      <Btn
+                        size="sm"
+                        variant="secondary"
+                        icon={<Send size={13} />}
+                        onClick={() => setModal({ k: 'sendDoc', kind: 'invoice', targetId: id, label: `Invoice ${invoice.invoiceNumber}` })}
+                      >
+                        Send Invoice
+                      </Btn>
+                    )}
+                  </>
                 ) : (
                   can('invoices') &&
                   job.convertedAt &&
@@ -291,24 +435,41 @@ export default function JobPage() {
             </Card>
           )}
 
-          {/* Measurement */}
+          {/* Measurement & Area Summary */}
           <Card
             title={
               <span className="inline-flex items-center gap-2">
-                <Ruler size={15} /> Measurement
+                <Ruler size={15} /> Measurement &amp; Area
+                {totalM2 > 0 && <span className="text-xs font-semibold text-brand normal-case">({areaBoth(totalM2, totalSqyd, jobUnit)})</span>}
               </span>
             }
             actions={
-              measurement && can('measure') ? (
-                <Link href={`/rabs/jobs/${id}/measure`} className="text-sm font-semibold text-brand">
-                  {job.acceptedQuoteId ? 'View' : 'Open'}
-                </Link>
-              ) : null
+              <div className="flex items-center gap-2">
+                {office && (
+                  <div className="inline-flex rounded-lg bg-muted p-0.5 text-xs">
+                    {(['m2', 'sqyd'] as const).map((u) => (
+                      <button
+                        key={u}
+                        type="button"
+                        onClick={() => jobUnit !== u && act(() => rabs.patch(`/jobs/${id}`, { areaUnit: u }), `Unit switched to ${u === 'm2' ? 'm²' : 'sq yd'}`)}
+                        className={`px-2 py-1 rounded-md font-bold ${jobUnit === u ? 'bg-background shadow text-foreground' : 'text-muted-foreground'}`}
+                      >
+                        {u === 'm2' ? 'm²' : 'sq yd'}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {measurement && can('measure') ? (
+                  <Link href={`/rabs/jobs/${id}/measure`} className="text-sm font-semibold text-brand">
+                    {job.acceptedQuoteId ? 'View' : 'Open'}
+                  </Link>
+                ) : null}
+              </div>
             }
           >
             {!measurement ? (
               <Empty>Not measured yet.</Empty>
-            ) : roomCount === 0 ? (
+            ) : (measurement.rooms?.length ?? 0) === 0 ? (
               <Empty>No rooms added yet.</Empty>
             ) : (
               <div className="space-y-3">
@@ -316,9 +477,14 @@ export default function JobPage() {
                   <div key={r.id} className="rounded-xl border border-border p-3">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="font-bold">{r.name}</div>
+                        <div className="font-bold">
+                          {r.name}
+                          {r.categoryName && r.categoryName !== r.name ? <span className="ml-1.5 text-xs font-normal text-muted-foreground">({r.categoryName})</span> : null}
+                        </div>
                         <div className="text-xs text-muted-foreground">
-                          {r.areaM2 > 0 ? `${num(r.lengthM)} × ${num(r.widthM)} m · ${areaBoth(r.areaM2, r.areaSqyd, agg?.job?.areaUnit || defaultUnit)}` : 'Item'}
+                          {r.areaM2 > 0
+                            ? `${r.lengthM && r.widthM ? `${num(r.lengthM)} × ${num(r.widthM)} m · ` : ''}${areaBoth(r.areaM2, r.areaSqyd, jobUnit)}`
+                            : 'Item'}
                           {r.stairs > 0 ? ` · ${r.stairs} stairs` : ''}
                         </div>
                         <div className="text-sm mt-1">{r.product ? `${r.product.name}${r.product.colour ? ` — ${r.product.colour}` : ''}` : <span className="text-red-600">No product chosen</span>}</div>
@@ -358,15 +524,65 @@ export default function JobPage() {
                     </div>
                     <div className="text-xs text-muted-foreground capitalize">
                       {quoteWord(currentQuote.quote.status)}
-                      {currentQuote.quote.acceptedAt ? ` ${fmtDate(currentQuote.quote.acceptedAt)} by ${currentQuote.quote.acceptedByName || 'customer'}` : currentQuote.quote.sentAt ? ` ${fmtDate(currentQuote.quote.sentAt)}` : ''}
+                      {currentQuote.quote.acceptedAt
+                        ? ` ${fmtDate(currentQuote.quote.acceptedAt)} by ${currentQuote.quote.acceptedByName || 'customer'}`
+                        : currentQuote.quote.sentAt
+                          ? ` ${fmtDate(currentQuote.quote.sentAt)}`
+                          : ''}
                     </div>
                   </div>
                   {currentQuote.quote.total !== undefined && <div className="text-xl font-extrabold">{gbp(currentQuote.quote.total)}</div>}
                 </div>
               )}
               {agg.quotes.length > 1 && (
-                <div className="mt-2 text-xs text-muted-foreground">
-                  Versions: {agg.quotes.map((q: any) => `v${q.version} (${quoteWord(q.status)})`).join(' · ')}
+                <div className="mt-2 text-xs text-muted-foreground">Versions: {agg.quotes.map((q: any) => `v${q.version} (${quoteWord(q.status)})`).join(' · ')}</div>
+              )}
+            </Card>
+          )}
+
+          {/* Shipping & Delivery */}
+          {(shipping?.requiresDelivery || shipping?.shippingMethod || shipping?.shippingTrackingNumber || office) && (
+            <Card
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <Truck size={15} /> Shipping &amp; Delivery
+                </span>
+              }
+              actions={
+                office && !closed ? (
+                  <Btn size="sm" variant="secondary" onClick={() => setModal({ k: 'shipping' })}>
+                    Edit shipping
+                  </Btn>
+                ) : null
+              }
+            >
+              {!shipping?.requiresDelivery && !shipping?.shippingMethod ? (
+                <Empty>No delivery/shipping configured on this job.</Empty>
+              ) : (
+                <div className="grid sm:grid-cols-2 gap-3 text-sm">
+                  <div>
+                    <div className="text-xs text-muted-foreground">Status</div>
+                    <div className="font-semibold capitalize">{String(shipping?.shippingStatus || 'pending').replace(/_/g, ' ')}</div>
+                  </div>
+                  <div>
+                    <div className="text-xs text-muted-foreground">Method &amp; cost</div>
+                    <div className="font-semibold">
+                      {shipping?.shippingMethod || 'Standard'} {shipping?.shippingCost ? `· ${gbp(shipping.shippingCost)}` : ''}
+                    </div>
+                  </div>
+                  {(shipping?.shippingCarrier || shipping?.shippingTrackingNumber) && (
+                    <div>
+                      <div className="text-xs text-muted-foreground">Tracking</div>
+                      <div className="font-mono text-xs">{[shipping.shippingCarrier, shipping.shippingTrackingNumber].filter(Boolean).join(' · ')}</div>
+                    </div>
+                  )}
+                  {shipping?.shippingAddress && (
+                    <div>
+                      <div className="text-xs text-muted-foreground">Delivery address</div>
+                      <div className="text-xs">{shipping.shippingAddress}</div>
+                    </div>
+                  )}
+                  {shipping?.shippingNotes && <div className="sm:col-span-2 text-xs text-muted-foreground">Notes: {shipping.shippingNotes}</div>}
                 </div>
               )}
             </Card>
@@ -426,7 +642,7 @@ export default function JobPage() {
             <Card
               title={
                 <span className="inline-flex items-center gap-2">
-                  <Hammer size={15} /> Fitting & delivery
+                  <Hammer size={15} /> Fitting &amp; delivery
                 </span>
               }
               actions={
@@ -456,12 +672,17 @@ export default function JobPage() {
                         <div>
                           <div className="font-bold capitalize flex items-center gap-2">
                             {b.type === 'fitting' ? <Hammer size={15} /> : <Truck size={15} />} {b.type}
-                            <span className={`text-xs font-semibold px-2 py-0.5 rounded-full ${b.status === 'complete' ? 'bg-emerald-100 text-emerald-800' : b.status === 'cancelled' ? 'bg-neutral-200 text-neutral-600' : 'bg-blue-100 text-blue-800'}`}>
+                            <span
+                              className={`text-xs font-semibold px-2 py-0.5 rounded-full ${
+                                b.status === 'complete' ? 'bg-emerald-100 text-emerald-800' : b.status === 'cancelled' ? 'bg-neutral-200 text-neutral-600' : 'bg-blue-100 text-blue-800'
+                              }`}
+                            >
                               {String(b.status).replace('_', ' ')}
                             </span>
                           </div>
                           <div className="text-sm text-muted-foreground">
-                            {fmtDate(b.scheduledDate)} {b.slot} · {b.staffName || 'Unassigned'}
+                            {fmtDate(b.scheduledDate)} {b.startTime || b.slot}
+                            {b.estimatedDurationHours ? ` (${b.estimatedDurationHours}h)` : ''} · {b.staffName || 'Unassigned'}
                           </div>
                           {b.signedName && <div className="text-xs text-muted-foreground mt-0.5">Signed by {b.signedName}</div>}
                           {b.signatureUrl && (
@@ -482,7 +703,10 @@ export default function JobPage() {
                               <button className="min-h-[40px] px-3 rounded-lg border border-border text-sm font-medium" onClick={() => setModal({ k: 'booking', type: b.type, existing: b })}>
                                 Reschedule
                               </button>
-                              <button className="min-h-[40px] px-3 rounded-lg border border-red-200 text-sm font-medium text-red-600" onClick={() => confirm('Cancel this booking?') && act(() => rabs.post(`/bookings/${b.id}/cancel`), 'Booking cancelled')}>
+                              <button
+                                className="min-h-[40px] px-3 rounded-lg border border-red-200 text-sm font-medium text-red-600"
+                                onClick={() => confirm('Cancel this booking?') && act(() => rabs.post(`/bookings/${b.id}/cancel`), 'Booking cancelled')}
+                              >
                                 Cancel
                               </button>
                             </>
@@ -541,11 +765,11 @@ export default function JobPage() {
         </div>
 
         <div className="space-y-4">
-          {/* Appointments */}
+          {/* Appointments + Site Visit Lifecycle */}
           <Card
             title={
               <span className="inline-flex items-center gap-2">
-                <CalendarClock size={15} /> Appointments
+                <CalendarClock size={15} /> Appointments &amp; Visit Stage
               </span>
             }
             actions={
@@ -559,27 +783,84 @@ export default function JobPage() {
             {appointments.length === 0 ? (
               <Empty>None booked.</Empty>
             ) : (
-              <div className="space-y-2">
+              <div className="space-y-3">
                 {appointments.map((a: any) => (
-                  <div key={a.id} className="text-sm flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-semibold">{fmtDateTime(a.scheduledAt)}</div>
-                      <div className="text-xs text-muted-foreground">
-                        {meta?.appointmentPurposes.find((p) => p.value === a.purpose)?.label || a.purpose} · {a.staffName || 'Unassigned'}
+                  <div key={a.id} className="rounded-xl border border-border p-3 text-sm space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-semibold">{fmtDateTime(a.scheduledAt)}</div>
+                        <div className="text-xs text-muted-foreground">
+                          {meta?.appointmentPurposes.find((p) => p.value === a.purpose)?.label || a.purpose} · {a.staffName || 'Unassigned'}
+                          {a.preferredSlot ? ` · Slot ${a.preferredSlot}` : ''}
+                        </div>
+                        {a.notes && <div className="text-xs text-muted-foreground mt-0.5">{a.notes}</div>}
+                        {a.customerNotes && <div className="text-xs text-amber-700 mt-0.5">Customer note: {a.customerNotes}</div>}
                       </div>
-                      {a.notes && <div className="text-xs text-muted-foreground">{a.notes}</div>}
+                      <div className="flex flex-col items-end gap-1">
+                        <span className={`text-xs font-semibold capitalize ${a.status === 'booked' ? 'text-blue-600' : a.status === 'done' ? 'text-emerald-600' : 'text-muted-foreground line-through'}`}>
+                          {a.visitStage ? String(a.visitStage).replace(/_/g, ' ') : a.status}
+                        </span>
+                        {a.status === 'booked' && can('appointments') && !closed && (
+                          <button type="button" onClick={() => setModal({ k: 'appointment', existing: a })} className="text-xs text-brand font-semibold hover:underline">
+                            Edit
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <span className={`text-xs font-semibold capitalize ${a.status === 'booked' ? 'text-blue-600' : a.status === 'done' ? 'text-emerald-600' : 'text-muted-foreground line-through'}`}>{a.status}</span>
+
+                    {a.status === 'booked' && (can('appointments') || can('measure') || can('fieldwork')) && !closed && (
+                      <div className="flex flex-wrap gap-1 pt-1 border-t border-border/60">
+                        {VISIT_STAGES.map((st) => (
+                          <button
+                            key={st.key}
+                            type="button"
+                            onClick={() => act(() => rabs.post(`/appointments/${a.id}/visit-stage`, { stage: st.key }), `Visit marked ${st.label.toLowerCase()}`)}
+                            className={`px-2 py-1 rounded-lg border text-[11px] font-semibold transition ${
+                              a.visitStage === st.key ? 'bg-brand text-white border-brand' : 'border-border hover:bg-muted'
+                            }`}
+                          >
+                            {st.label}
+                          </button>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>
             )}
           </Card>
 
+          {/* Required Photo Policy Status */}
+          {requiredMediaStages.length > 0 && (
+            <Card
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <Camera size={15} /> Required photos
+                </span>
+              }
+            >
+              <div className="space-y-1.5 text-xs">
+                {requiredMediaStages.map((m: any) => (
+                  <div key={m.stage} className="flex items-center justify-between gap-2 py-1 border-b border-border/50 last:border-0">
+                    <span className="capitalize font-medium">{String(m.stage).replace(/_/g, ' ')}</span>
+                    <span className={`font-bold px-2 py-0.5 rounded-full ${m.met ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                      {m.actualCount}/{m.minCount}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
           {/* Actions */}
           {(office || can('fieldwork')) && (
             <Card title="More">
               <div className="grid grid-cols-2 gap-2">
+                {office && !closed && (
+                  <Btn size="sm" variant="secondary" icon={<SlidersHorizontal size={14} />} onClick={() => setModal({ k: 'details' })}>
+                    Job details
+                  </Btn>
+                )}
                 {closed ? null : !job.hasIssue ? (
                   <Btn size="sm" variant="secondary" icon={<AlertTriangle size={14} />} onClick={() => setModal({ k: 'issue' })}>
                     Raise issue
@@ -601,7 +882,7 @@ export default function JobPage() {
                     href={`/rabs/new?customer=${customer.id}`}
                     className="inline-flex items-center justify-center gap-2 h-10 px-3 rounded-xl border border-border bg-card text-sm font-semibold hover:bg-muted"
                   >
-                    <UserPlus size={14} /> New job for customer
+                    <UserPlus size={14} /> New job
                   </Link>
                 )}
                 {!closed && can('admin') && money && money.balance > 0 && job.convertedAt && (
@@ -649,9 +930,13 @@ export default function JobPage() {
         </div>
       </div>
 
-      {modal?.k === 'appointment' && <AppointmentModal open onClose={() => setModal(null)} job={job} onDone={(a) => (a?.job ? setAgg(a) : load())} />}
+      {modal?.k === 'appointment' && (
+        <AppointmentModal open onClose={() => setModal(null)} job={job} existing={modal.existing} onDone={(a) => (a?.job ? setAgg(a) : load())} />
+      )}
       {modal?.k === 'payment' && <PaymentModal open onClose={() => setModal(null)} job={job} agg={agg} mode={modal.mode} onDone={(a) => (a?.job ? setAgg(a) : load())} />}
-      {modal?.k === 'booking' && <BookingModal open onClose={() => setModal(null)} job={job} type={modal.type} existing={modal.existing} onDone={(a) => (a?.job ? setAgg(a) : load())} />}
+      {modal?.k === 'booking' && (
+        <BookingModal open onClose={() => setModal(null)} job={job} type={modal.type} existing={modal.existing} onDone={(a) => (a?.job ? setAgg(a) : load())} />
+      )}
       {modal?.k === 'accept' && currentQuote && (
         <AcceptModal open onClose={() => setModal(null)} job={job} quote={currentQuote.quote} customerName={customer.name} onDone={(a) => (a?.job ? setAgg(a) : load())} />
       )}
@@ -661,6 +946,21 @@ export default function JobPage() {
       {modal?.k === 'customer' && <CustomerModal open onClose={() => setModal(null)} customer={customer} onDone={load} />}
       {modal?.k === 'convert' && <ConvertModal open onClose={() => setModal(null)} job={job} quote={currentQuote?.quote} onDone={(a) => (a?.job ? setAgg(a) : load())} />}
       {modal?.k === 'deleteJob' && <DeleteJobModal open onClose={() => setModal(null)} job={job} onDeleted={() => router.push('/rabs/jobs')} />}
+      {modal?.k === 'deposit' && <DepositModal open onClose={() => setModal(null)} job={job} money={money} onDone={(a) => (a?.job ? setAgg(a) : load())} />}
+      {modal?.k === 'shipping' && <ShippingModal open onClose={() => setModal(null)} job={job} shipping={shipping} onDone={() => load()} />}
+      {modal?.k === 'details' && <JobDetailsModal open onClose={() => setModal(null)} job={job} onDone={(a) => (a?.job ? setAgg(a) : load())} />}
+      {modal?.k === 'notify' && <NotifyCustomerModal open onClose={() => setModal(null)} jobId={id} customer={customer} onDone={load} />}
+      {modal?.k === 'reminders' && <PaymentRemindersModal open onClose={() => setModal(null)} jobId={id} onDone={load} />}
+      {modal?.k === 'sendDoc' && (
+        <SendDocModal
+          open
+          onClose={() => setModal(null)}
+          kind={modal.kind}
+          targetId={modal.targetId}
+          label={modal.label}
+          onSent={() => load()}
+        />
+      )}
     </div>
   );
 }
@@ -681,7 +981,7 @@ function MatBadge({ status }: { status: string }) {
     received: 'bg-emerald-100 text-emerald-800',
     to_order: 'bg-red-100 text-red-800',
     ordered: 'bg-amber-100 text-amber-800',
-    used: 'bg-neutral-200 text-neutral-700'
+    used: 'bg-neutral-200 text-neutral-700',
   };
   const word: Record<string, string> = { to_order: 'to order', not_tracked: 'not tracked', used: 'used on job' };
   return <span className={`text-xs font-semibold px-2 py-0.5 rounded-full whitespace-nowrap ${map[status] || 'bg-muted'}`}>{word[status] || status}</span>;
@@ -717,6 +1017,7 @@ function JobSummary({ job, money, materials, bookings }: { job: any; money: any;
           <Package size={13} /> Materials
         </div>
         <div className={`text-xl font-extrabold ${mat.tone}`}>{mat.text}</div>
+        {job.totalAreaM2 > 0 && <div className="text-xs text-muted-foreground mt-0.5">Measured area: {areaText(job.totalAreaM2, job.totalAreaSqyd, job.areaUnit || 'm2')}</div>}
       </div>
       <div className="rounded-2xl p-4 border border-border bg-card">
         <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground inline-flex items-center gap-1.5">
@@ -725,7 +1026,7 @@ function JobSummary({ job, money, materials, bookings }: { job: any; money: any;
         {next ? (
           <>
             <div className="text-xl font-extrabold">
-              {fmtDate(next.scheduledDate)} {next.slot}
+              {fmtDate(next.scheduledDate)} {next.startTime || next.slot}
             </div>
             <div className="text-xs text-muted-foreground">
               {next.staffName || 'No one assigned'} · {String(next.status).replace('_', ' ')}

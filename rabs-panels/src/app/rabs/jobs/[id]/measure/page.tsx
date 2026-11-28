@@ -72,10 +72,12 @@ export default function MeasurePage() {
   if (error) return <div className="rounded-2xl bg-red-50 text-red-700 p-4 text-sm">{error}</div>;
   if (!agg) return <Spinner />;
 
-  const { job, customer, measurement, status } = agg;
+  const { job, customer, measurement, status, mediaStatus } = agg;
   const locked = !!job.acceptedQuoteId;
   const rooms: any[] = measurement?.rooms || [];
   const missingProduct = rooms.some((r) => !r.productId);
+  const measMedia = mediaStatus?.measurement;
+  const missingMeasPhotos = Boolean(measMedia?.required && !measMedia?.met);
   const unit = agg?.job?.areaUnit || defaultUnit;
   const totalArea = rooms.reduce((s, r) => s + (r.areaM2 || 0), 0);
   const totalSqyd = rooms.reduce((s, r) => s + (r.areaSqyd || 0), 0);
@@ -213,8 +215,9 @@ export default function MeasurePage() {
                     <div className="text-sm text-muted-foreground">
                       {r.areaM2 > 0 ? (
                         <>
-                          {r.unitInput === 'ftin' ? `${r.lengthFt}′${r.lengthIn ? ` ${num(r.lengthIn)}″` : ''} × ${r.widthFt}′${r.widthIn ? ` ${num(r.widthIn)}″` : ''} · ` : ''}
-                          {num(r.lengthM)} × {num(r.widthM)} m · <b className="text-foreground">{areaBoth(r.areaM2, r.areaSqyd, unit)}</b>
+                          {r.unitInput === 'ftin' && r.lengthFt ? `${r.lengthFt}′${r.lengthIn ? ` ${num(r.lengthIn)}″` : ''} × ${r.widthFt}′${r.widthIn ? ` ${num(r.widthIn)}″` : ''} · ` : ''}
+                          {r.lengthM && r.widthM ? `${num(r.lengthM)} × ${num(r.widthM)} m · ` : ''}
+                          <b className="text-foreground">{areaBoth(r.areaM2, r.areaSqyd, unit)}</b>
                         </>
                       ) : (
                         'No floor area (item)'
@@ -301,8 +304,13 @@ export default function MeasurePage() {
       {rooms.length === 0 && !measurement && <Empty>No measurement yet.</Empty>}
 
       {!locked && can('quotes') && rooms.length > 0 && (
-        <div className="sticky bottom-20 md:bottom-4 z-10">
-          <Btn size="lg" className="w-full text-lg" loading={creating} disabled={missingProduct} onClick={createQuote}>
+        <div className="sticky bottom-20 lg:bottom-4 z-10">
+          {missingMeasPhotos && (
+            <div className="mb-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 px-3 py-2 text-xs font-semibold">
+              Photo policy requires at least {measMedia.minCount} measurement photo(s) before creating a quotation ({measMedia.actualCount} uploaded).
+            </div>
+          )}
+          <Btn size="lg" className="w-full text-lg" loading={creating} disabled={missingProduct || missingMeasPhotos} onClick={createQuote}>
             {agg.currentQuote ? 'UPDATE QUOTATION' : 'CREATE QUOTATION'} →
           </Btn>
           {missingProduct && <div className="text-center text-xs text-red-600 mt-1">Every room needs a product before quoting.</div>}

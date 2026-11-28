@@ -60,13 +60,22 @@ export default function WorkPage() {
   const booking = agg.bookings.find((x: any) => x.id === bookingId);
   if (!booking) return <div className="rounded-2xl bg-red-50 text-red-700 p-4 text-sm">This booking was not found.</div>;
 
-  const { customer, job, measurement } = agg;
+  const { customer, job, measurement, mediaStatus } = agg;
   const done = booking.status === 'complete';
   const rooms: any[] = measurement?.rooms || [];
+  const workItems: any[] = agg.workItems || [];
   const before = booking.photos.filter((p: any) => p.kind === 'before');
   const after = booking.photos.filter((p: any) => p.kind === 'after');
   const doneCount = checklist.filter((c) => c.done).length;
   const mapUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(agg.siteAddress || '')}`;
+
+  const beforeRule = booking.type === 'delivery' ? mediaStatus?.delivery_before : mediaStatus?.fitting_before;
+  const afterRule = booking.type === 'delivery' ? mediaStatus?.delivery_after : mediaStatus?.fitting_after;
+  const completionRule = mediaStatus?.completion;
+
+  const needBeforeMin = beforeRule?.required ? Number(beforeRule.minCount || 1) : 0;
+  const needAfterMin = afterRule?.required ? Number(afterRule.minCount || 1) : 1;
+  const needTotalMin = completionRule?.required ? Number(completionRule.minCount || 1) : 0;
 
   const step = async (key: string, fn: () => Promise<any>, msg?: string) => {
     setBusy(key);
@@ -108,7 +117,15 @@ export default function WorkPage() {
   };
 
   const complete = async () => {
-    if (after.length === 0) return toast.error('Take at least one "after" photo first');
+    if (needBeforeMin > 0 && before.length < needBeforeMin) {
+      return toast.error(`Take at least ${needBeforeMin} "before" photo(s) first`);
+    }
+    if (after.length < needAfterMin) {
+      return toast.error(`Take at least ${needAfterMin} "after" photo(s) first`);
+    }
+    if (needTotalMin > 0 && before.length + after.length < needTotalMin) {
+      return toast.error(`Upload at least ${needTotalMin} completion photo(s) before finishing`);
+    }
     if (!booking.signatureFileId) {
       if (!sigRef.current || sigRef.current.isEmpty()) return toast.error('Ask the customer to sign in the box first');
       if (signedName.trim().length < 2) return toast.error('Enter the name of the person signing');
@@ -130,10 +147,15 @@ export default function WorkPage() {
             {booking.type === 'fitting' ? <Hammer size={20} /> : <Truck size={20} />} {booking.type}
           </h1>
           <div className="text-sm text-muted-foreground">
-            {fmtDate(booking.scheduledDate)} {booking.slot} · {job.jobNumber}
+            {fmtDate(booking.scheduledDate)} {booking.startTime || booking.slot} · {job.jobNumber}
           </div>
         </div>
-        <span className={clsx('text-xs font-bold px-2.5 py-1 rounded-full capitalize', done ? 'bg-emerald-100 text-emerald-800' : booking.status === 'in_progress' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800')}>
+        <span
+          className={clsx(
+            'text-xs font-bold px-2.5 py-1 rounded-full capitalize',
+            done ? 'bg-emerald-100 text-emerald-800' : booking.status === 'in_progress' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'
+          )}
+        >
           {String(booking.status).replace('_', ' ')}
         </span>
       </div>
@@ -162,28 +184,46 @@ export default function WorkPage() {
       )}
 
       <Card title={booking.type === 'fitting' ? 'Rooms to fit' : 'Items to deliver'}>
-        <div className="space-y-2">
-          {rooms.map((r) => (
-            <div key={r.id} className="rounded-xl border border-border p-3">
-              <div className="flex justify-between gap-2">
-                <div className="font-bold">{r.name}</div>
-                {r.areaM2 > 0 && <div className="text-sm font-semibold">{areaText(r.areaM2, r.areaSqyd, areaUnit)}</div>}
+        {rooms.length > 0 ? (
+          <div className="space-y-2">
+            {rooms.map((r) => (
+              <div key={r.id} className="rounded-xl border border-border p-3">
+                <div className="flex justify-between gap-2">
+                  <div className="font-bold">{r.name}</div>
+                  {r.areaM2 > 0 && <div className="text-sm font-semibold">{areaText(r.areaM2, r.areaSqyd, areaUnit)}</div>}
+                </div>
+                <div className="text-sm text-muted-foreground">
+                  {r.lengthM && r.widthM ? `${num(r.lengthM)} × ${num(r.widthM)} m` : ''}
+                  {r.stairs ? ` · ${r.stairs} stairs` : ''}
+                  {r.doors ? ` · ${r.doors} door${r.doors > 1 ? 's' : ''}` : ''}
+                </div>
+                <div className="text-sm mt-1">
+                  {r.product ? `${r.product.name}${r.product.colour ? ` — ${r.product.colour}` : ''}` : '—'}
+                  {r.productQty ? ` × ${num(r.productQty)} ${UNIT_LABEL[r.product?.unit] || ''}` : ''}
+                </div>
+                {r.accessories.length > 0 && <div className="text-xs text-muted-foreground">{r.accessories.map((a: any) => `${a.name} ${num(a.qty)} ${UNIT_LABEL[a.unit] || a.unit}`).join(' · ')}</div>}
+                {r.notes && <div className="text-xs italic text-muted-foreground mt-0.5">{r.notes}</div>}
+                {r.photos.length > 0 && <Thumbs photos={r.photos} />}
               </div>
-              <div className="text-sm text-muted-foreground">
-                {r.areaM2 > 0 ? `${num(r.lengthM)} × ${num(r.widthM)} m` : ''}
-                {r.stairs ? ` · ${r.stairs} stairs` : ''}
-                {r.doors ? ` · ${r.doors} door${r.doors > 1 ? 's' : ''}` : ''}
+            ))}
+          </div>
+        ) : workItems.length > 0 ? (
+          <div className="divide-y divide-border/60 text-sm">
+            {workItems.map((w, idx) => (
+              <div key={idx} className="py-2 flex items-center justify-between gap-2">
+                <div>
+                  <div className="font-semibold">{w.description}</div>
+                  {w.roomName && <div className="text-xs text-muted-foreground">{w.roomName}</div>}
+                </div>
+                <div className="font-semibold">
+                  {num(w.qty)} {UNIT_LABEL[w.unit] || w.unit}
+                </div>
               </div>
-              <div className="text-sm mt-1">
-                {r.product ? `${r.product.name}${r.product.colour ? ` — ${r.product.colour}` : ''}` : '—'}
-                {r.productQty ? ` × ${num(r.productQty)} ${UNIT_LABEL[r.product?.unit] || ''}` : ''}
-              </div>
-              {r.accessories.length > 0 && <div className="text-xs text-muted-foreground">{r.accessories.map((a: any) => `${a.name} ${num(a.qty)} ${UNIT_LABEL[a.unit] || a.unit}`).join(' · ')}</div>}
-              {r.notes && <div className="text-xs italic text-muted-foreground mt-0.5">{r.notes}</div>}
-              {r.photos.length > 0 && <Thumbs photos={r.photos} />}
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">No item list attached.</p>
+        )}
       </Card>
 
       <Card title={`Checklist ${doneCount}/${checklist.length}`}>
@@ -196,7 +236,9 @@ export default function WorkPage() {
               onClick={() => toggle(i)}
               className={clsx('w-full flex items-center gap-3 rounded-xl border px-3 py-3 text-left transition', c.done ? 'border-emerald-400 bg-emerald-50 dark:bg-emerald-950/30' : 'border-border')}
             >
-              <span className={clsx('h-7 w-7 shrink-0 rounded-lg border-2 flex items-center justify-center', c.done ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-border')}>{c.done && <Check size={18} />}</span>
+              <span className={clsx('h-7 w-7 shrink-0 rounded-lg border-2 flex items-center justify-center', c.done ? 'bg-emerald-600 border-emerald-600 text-white' : 'border-border')}>
+                {c.done && <Check size={18} />}
+              </span>
               <span className={clsx('text-sm font-medium', c.done && 'line-through text-muted-foreground')}>{c.label}</span>
             </button>
           ))}
@@ -204,8 +246,24 @@ export default function WorkPage() {
       </Card>
 
       <div className="grid grid-cols-2 gap-4">
-        <PhotoBox title="Before" photos={before} busy={busy === 'photo-before'} disabled={done} onAdd={() => beforeRef.current?.click()} onGallery={() => ((galleryKind.current = 'before'), galleryRef.current?.click())} />
-        <PhotoBox title="After" photos={after} busy={busy === 'photo-after'} disabled={done} required onAdd={() => afterRef.current?.click()} onGallery={() => ((galleryKind.current = 'after'), galleryRef.current?.click())} />
+        <PhotoBox
+          title="Before"
+          photos={before}
+          busy={busy === 'photo-before'}
+          disabled={done}
+          minRequired={needBeforeMin}
+          onAdd={() => beforeRef.current?.click()}
+          onGallery={() => ((galleryKind.current = 'before'), galleryRef.current?.click())}
+        />
+        <PhotoBox
+          title="After"
+          photos={after}
+          busy={busy === 'photo-after'}
+          disabled={done}
+          minRequired={needAfterMin}
+          onAdd={() => afterRef.current?.click()}
+          onGallery={() => ((galleryKind.current = 'after'), galleryRef.current?.click())}
+        />
       </div>
       <input ref={galleryRef} type="file" accept="image/*" multiple hidden onChange={(e) => (upload(galleryKind.current, e.target.files), (e.target.value = ''))} />
       <input ref={beforeRef} type="file" accept="image/*" capture="environment" multiple hidden onChange={(e) => (upload('before', e.target.files), (e.target.value = ''))} />
@@ -265,22 +323,23 @@ function PhotoBox({
   photos,
   busy,
   disabled,
-  required,
+  minRequired,
   onAdd,
-  onGallery
+  onGallery,
 }: {
   title: string;
   photos: any[];
   busy: boolean;
   disabled: boolean;
-  required?: boolean;
+  minRequired: number;
   onAdd: () => void;
   onGallery: () => void;
 }) {
+  const unmet = !disabled && minRequired > 0 && photos.length < minRequired;
   return (
-    <Card title={`${title} (${photos.length})`}>
+    <Card title={`${title} (${photos.length}${minRequired > 0 ? `/${minRequired}` : ''})`}>
       {photos.length > 0 && <Thumbs photos={photos} />}
-      {required && !disabled && photos.length === 0 && <div className="text-xs text-amber-700 font-semibold">Needed before completing</div>}
+      {unmet && <div className="text-xs text-amber-700 font-semibold">Need at least {minRequired} photo(s) before completing</div>}
       {!disabled && (
         <div className="space-y-2 mt-2">
           <Btn variant="secondary" className="w-full" icon={<Camera size={16} />} loading={busy} onClick={onAdd}>

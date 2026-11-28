@@ -2,7 +2,6 @@
 
 import { Sun, MoonStar, Menu, User, LogOut } from 'lucide-react';
 import { useTheme } from 'next-themes';
-import { BrandWordmark } from '@/components/brand-wordmark';
 import { useUI } from '@/lib/ui';
 import { useState } from 'react';
 import { getSession, clearSession } from '@/lib/auth';
@@ -31,13 +30,14 @@ export function Header({ title, actions }: { title: string; actions?: HeaderActi
   return (
     <header className="sticky top-0 z-20 h-16 backdrop-blur-xl bg-white/70 dark:bg-[#0f0f0f]/70 border-b border-border/50 flex items-center justify-between px-4 md:px-6 shadow-sm transition-all duration-300">
       <div className="flex items-center gap-4 min-w-0">
-        <button className="md:hidden p-2 -ml-2 text-muted-foreground hover:text-foreground transition-colors"
+        <button className="lg:hidden p-2 -ml-2 text-muted-foreground hover:text-foreground transition-colors"
           onClick={() => toggleSidebar(true)} aria-label="Open menu">
           <Menu size={20} />
         </button>
-        <div className="flex items-center gap-4 min-w-0">
-          <BrandWordmark tone="onLight" size="sm" className="md:hidden shrink-0" />
-          <div className="hidden md:block h-5 w-px bg-border/60 shrink-0" />
+        <div className="flex items-center gap-3 min-w-0">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/brand/rabs-circle.png" alt="RABS" className="lg:hidden h-8 w-8 rounded-full ring-1 ring-[#D4AF37] shrink-0" />
+          <div className="hidden lg:block h-5 w-px bg-border/60 shrink-0" />
           <h1 className="text-lg font-semibold tracking-tight text-foreground/90 truncate">{title}</h1>
         </div>
       </div>

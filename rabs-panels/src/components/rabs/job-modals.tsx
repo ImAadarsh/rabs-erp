@@ -1,8 +1,9 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
+import { AlertTriangle } from 'lucide-react';
 import { useRabs } from './shell';
 import { Btn, Field, Modal, Toggle, inputCls, textareaCls } from './ui';
 import { rabs, errMsg, gbp, addDays, isoDay } from '@/lib/rabs-api';
@@ -27,33 +28,53 @@ function useSubmit(onDone: (a: any) => void, onClose: () => void) {
   return { busy, run };
 }
 
-export function AppointmentModal({ open, onClose, job, onDone }: Base) {
+export function AppointmentModal({ open, onClose, job, onDone, existing }: Base & { existing?: any }) {
   const { meta } = useRabs();
-  const [date, setDate] = useState(addDays(isoDay(), 1));
-  const [time, setTime] = useState('10:00');
-  const [purpose, setPurpose] = useState('measure');
-  const [staff, setStaff] = useState('');
-  const [notes, setNotes] = useState('');
-  const [slot, setSlot] = useState('');
+  const initDt = existing?.scheduledAt ? new Date(existing.scheduledAt) : null;
+  const [date, setDate] = useState(
+    existing?.preferredDay || (initDt && !Number.isNaN(initDt.getTime()) ? isoDay(initDt) : addDays(isoDay(), 1))
+  );
+  const [time, setTime] = useState(
+    initDt && !Number.isNaN(initDt.getTime())
+      ? `${String(initDt.getHours()).padStart(2, '0')}:${String(initDt.getMinutes()).padStart(2, '0')}`
+      : '10:00'
+  );
+  const [purpose, setPurpose] = useState(existing?.purpose || 'measure');
+  const [staff, setStaff] = useState(existing?.staffUserId || '');
+  const [notes, setNotes] = useState(existing?.notes || '');
+  const [slot, setSlot] = useState(existing?.preferredSlot || existing?.slot || '');
+  const [durationMin, setDurationMin] = useState(String(existing?.durationMin || 60));
   const apptSlots = meta?.settings?.appointmentSlots?.appointmentSlots || [];
   const { busy, run } = useSubmit(onDone, onClose);
-  const staffList = (meta?.staff || []).filter((u) => u.status === 'active' && u.roles.some((r) => ['SURVEYOR', 'SALES_REP', 'ADMIN', 'OFFICE', 'SUPER_ADMIN'].includes(r)));
+  const staffList = (meta?.staff || []).filter(
+    (u) => u.status === 'active' && u.roles.some((r) => ['SURVEYOR', 'SALES_REP', 'ADMIN', 'OFFICE', 'SUPER_ADMIN'].includes(r))
+  );
+
   return (
     <Modal
       open={open}
       onClose={onClose}
-      title="Book appointment"
+      title={existing ? 'Edit / reschedule appointment' : 'Book appointment'}
       footer={
         <Btn
           loading={busy}
-          onClick={() =>
-            run(
-              () => rabs.post(`/jobs/${job.id}/appointments`, { scheduledAt: new Date(`${date}T${time}`).toISOString(), purpose, ...(slot ? { slot } : {}), staffUserId: staff || null, notes: notes || null }),
-              'Appointment booked'
-            )
-          }
+          onClick={() => {
+            const payload = {
+              scheduledAt: new Date(`${date}T${time}`).toISOString(),
+              preferredDay: date,
+              ...(slot ? { preferredSlot: slot, slot } : {}),
+              durationMin: Number(durationMin) || 60,
+              purpose,
+              staffUserId: staff || null,
+              notes: notes || null,
+            };
+            return run(
+              () => (existing ? rabs.patch(`/appointments/${existing.id}`, payload) : rabs.post(`/jobs/${job.id}/appointments`, payload)),
+              existing ? 'Appointment updated' : 'Appointment booked'
+            );
+          }}
         >
-          Book appointment
+          {existing ? 'Save changes' : 'Book appointment'}
         </Btn>
       }
     >
@@ -84,15 +105,26 @@ export function AppointmentModal({ open, onClose, job, onDone }: Base) {
           </div>
         </Field>
       )}
-      <Field label="Purpose">
-        <select className={inputCls} value={purpose} onChange={(e) => setPurpose(e.target.value)}>
-          {meta?.appointmentPurposes.map((p) => (
-            <option key={p.value} value={p.value}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-      </Field>
+      <div className="grid grid-cols-2 gap-3">
+        <Field label="Purpose">
+          <select className={inputCls} value={purpose} onChange={(e) => setPurpose(e.target.value)}>
+            {meta?.appointmentPurposes.map((p) => (
+              <option key={p.value} value={p.value}>
+                {p.label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Duration">
+          <select className={inputCls} value={durationMin} onChange={(e) => setDurationMin(e.target.value)}>
+            <option value="30">30 mins</option>
+            <option value="45">45 mins</option>
+            <option value="60">1 hour</option>
+            <option value="90">1.5 hours</option>
+            <option value="120">2 hours</option>
+          </select>
+        </Field>
+      </div>
       <Field label="Surveyor">
         <select className={inputCls} value={staff} onChange={(e) => setStaff(e.target.value)}>
           <option value="">Unassigned</option>
@@ -121,7 +153,12 @@ export function PaymentModal({ open, onClose, job, onDone, agg, mode }: Base & {
   const submit = () =>
     run(async () => {
       if (mode === 'balance' && !agg.invoice) await rabs.post(`/jobs/${job.id}/invoice`);
-      return rabs.post(`/jobs/${job.id}/payments`, { amount: Number(amount), method, reference: reference || null, ...(refund ? { kind: 'refund' } : {}) });
+      return rabs.post(`/jobs/${job.id}/payments`, {
+        amount: Number(amount),
+        method,
+        reference: reference || null,
+        ...(refund ? { kind: 'refund' } : {}),
+      });
     }, refund ? 'Refund recorded' : `Payment of ${gbp(Number(amount))} recorded`);
   return (
     <Modal
@@ -160,7 +197,7 @@ export function PaymentModal({ open, onClose, job, onDone, agg, mode }: Base & {
             ['bank_transfer', 'Bank'],
             ['finance', 'Finance'],
             ['cheque', 'Cheque'],
-            ['other', 'Other']
+            ['other', 'Other'],
           ].map(([v, l]) => (
             <button key={v} type="button" onClick={() => setMethod(v)} className={`h-11 rounded-xl border text-sm font-semibold ${method === v ? 'bg-brand text-white border-brand' : 'border-border'}`}>
               {l}
@@ -177,40 +214,108 @@ export function PaymentModal({ open, onClose, job, onDone, agg, mode }: Base & {
 }
 
 export function BookingModal({ open, onClose, job, onDone, type, existing }: Base & { type: 'fitting' | 'delivery'; existing?: any }) {
-  const { meta } = useRabs();
+  const { meta, can } = useRabs();
   const [date, setDate] = useState(existing?.scheduledDate?.slice(0, 10) || addDays(isoDay(), 2));
   const configured = meta?.settings?.appointmentSlots?.fittingSlots;
   const slotChoices: Array<{ label: string; startTime?: string; endTime?: string }> = configured?.length ? configured : ['AM', 'PM', 'All day', 'Evening'].map((label) => ({ label }));
   const [slot, setSlot] = useState(existing?.slot || slotChoices[0].label);
+  const [startTime, setStartTime] = useState(existing?.startTime || slotChoices.find((c) => c.label === (existing?.slot || slotChoices[0].label))?.startTime || '09:00');
+  const [hours, setHours] = useState(String(existing?.estimatedDurationHours || job?.estimatedFittingHours || 3));
+  const [availability, setAvailability] = useState(existing?.customerAvailability || job?.customerAvailability || '');
   const [staff, setStaff] = useState(existing?.staffUserId || '');
   const [instructions, setInstructions] = useState(existing?.instructions || '');
+  const [conflicts, setConflicts] = useState<any[]>([]);
+  const [allowConflict, setAllowConflict] = useState(false);
   const { busy, run } = useSubmit(onDone, onClose);
+
   const crew = useMemo(() => {
     const want = type === 'fitting' ? ['FITTER'] : ['DRIVER', 'FITTER'];
     const all = (meta?.staff || []).filter((u) => u.status === 'active');
     const primary = all.filter((u) => u.roles.some((r) => want.includes(r)));
     return primary.length ? primary : all;
   }, [meta, type]);
+
+  useEffect(() => {
+    if (!open || !staff || !date) {
+      setConflicts([]);
+      return;
+    }
+    const t = setTimeout(async () => {
+      try {
+        const res = await rabs.get('/bookings/conflicts', {
+          staffUserId: staff,
+          scheduledDate: date,
+          slot,
+          ...(startTime ? { startTime } : {}),
+          ...(Number(hours) > 0 ? { estimatedDurationHours: Number(hours) } : {}),
+          ...(existing?.id ? { excludeBookingId: existing.id } : {}),
+        });
+        setConflicts(res?.conflicts || []);
+      } catch {
+        setConflicts([]);
+      }
+    }, 250);
+    return () => clearTimeout(t);
+  }, [open, staff, date, slot, startTime, hours, existing?.id]);
+
+  const submit = () => {
+    const payload: any = {
+      type,
+      scheduledDate: date,
+      slot,
+      ...(startTime ? { startTime } : {}),
+      ...(Number(hours) > 0 ? { estimatedDurationHours: Number(hours) } : {}),
+      customerAvailability: availability.trim() || null,
+      staffUserId: staff || null,
+      instructions: instructions || null,
+      ...(allowConflict ? { allowConflict: true } : {}),
+    };
+    return run(
+      () => (existing ? rabs.patch(`/bookings/${existing.id}`, payload) : rabs.post(`/jobs/${job.id}/bookings`, payload)),
+      existing ? `${type === 'fitting' ? 'Fitting' : 'Delivery'} rescheduled` : `${type === 'fitting' ? 'Fitting' : 'Delivery'} booked`
+    );
+  };
+
   return (
     <Modal
       open={open}
       onClose={onClose}
       title={`${existing ? 'Reschedule' : 'Book'} ${type}`}
       footer={
-        <Btn loading={busy} onClick={() => run(() => rabs.post(`/jobs/${job.id}/bookings`, { type, scheduledDate: date, slot, ...(slotChoices.find((c) => c.label === slot)?.startTime ? { startTime: slotChoices.find((c) => c.label === slot)?.startTime } : {}), staffUserId: staff || null, instructions: instructions || null }), `${type === 'fitting' ? 'Fitting' : 'Delivery'} booked`)}>
-          {existing ? 'Save new date' : `Book ${type}`}
+        <Btn loading={busy} disabled={conflicts.length > 0 && !allowConflict} onClick={submit}>
+          {existing ? 'Save new schedule' : `Book ${type}`}
         </Btn>
       }
     >
-      <Field label="Date">
-        <input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
-      </Field>
+      <div className="grid grid-cols-3 gap-3">
+        <Field label="Date" className="col-span-3 sm:col-span-1">
+          <input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} />
+        </Field>
+        <Field label="Start time">
+          <input type="time" step={900} className={inputCls} value={startTime} onChange={(e) => setStartTime(e.target.value)} />
+        </Field>
+        <Field label="Est. hours">
+          <input className={inputCls} inputMode="decimal" value={hours} onChange={(e) => setHours(e.target.value.replace(/[^\d.]/g, ''))} />
+        </Field>
+      </div>
       <Field label="Slot" group>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           {slotChoices.map((s) => (
-            <button key={s.label} type="button" onClick={() => setSlot(s.label)} className={`min-h-11 px-1 rounded-xl border text-sm font-semibold ${slot === s.label ? 'bg-brand text-white border-brand' : 'border-border'}`}>
+            <button
+              key={s.label}
+              type="button"
+              onClick={() => {
+                setSlot(s.label);
+                if (s.startTime) setStartTime(s.startTime);
+              }}
+              className={`min-h-11 px-1 rounded-xl border text-sm font-semibold ${slot === s.label ? 'bg-brand text-white border-brand' : 'border-border'}`}
+            >
               {s.label}
-              {s.startTime && <span className="block text-[10px] font-normal opacity-80">{s.startTime}–{s.endTime}</span>}
+              {s.startTime && (
+                <span className="block text-[10px] font-normal opacity-80">
+                  {s.startTime}–{s.endTime}
+                </span>
+              )}
             </button>
           ))}
         </div>
@@ -224,6 +329,22 @@ export function BookingModal({ open, onClose, job, onDone, type, existing }: Bas
             </option>
           ))}
         </select>
+      </Field>
+      {conflicts.length > 0 && (
+        <div className="rounded-xl border border-red-300 bg-red-50 dark:bg-red-950/30 p-3 text-xs space-y-2">
+          <div className="font-bold text-red-700 dark:text-red-300 flex items-center gap-1.5">
+            <AlertTriangle size={14} /> Schedule conflict detected for this crew member
+          </div>
+          {conflicts.map((c: any, idx: number) => (
+            <div key={c.id || idx} className="text-red-800 dark:text-red-200">
+              {c.jobNumber || 'Booking'} · {c.scheduledDate} {c.startTime || c.slot || ''} {c.customerName ? `(${c.customerName})` : ''}
+            </div>
+          ))}
+          {can('admin') && <Toggle checked={allowConflict} onChange={setAllowConflict} label="Override schedule clash (admin)" />}
+        </div>
+      )}
+      <Field label="Customer availability">
+        <input className={inputCls} value={availability} onChange={(e) => setAvailability(e.target.value)} placeholder="e.g. Weekdays after 10am" />
       </Field>
       <Field label="Instructions for the team">
         <textarea className={textareaCls} value={instructions} onChange={(e) => setInstructions(e.target.value)} placeholder="Access, parking, pets, furniture moving…" />
@@ -240,7 +361,7 @@ const CARRIED_FORWARD = [
   'Prices (this approved version)',
   'Deposit and payment details',
   'Notes and photos',
-  'Fitting / delivery needs'
+  'Fitting / delivery needs',
 ];
 
 function ConvertQuestion({ jobNumber }: { jobNumber: string }) {
@@ -379,7 +500,11 @@ export function IssueModal({ open, onClose, job, onDone, resolve }: Base & { res
       onClose={onClose}
       title={resolve ? 'Resolve issue' : 'Raise issue / snag'}
       footer={
-        <Btn variant={resolve ? 'success' : 'danger'} loading={busy} onClick={() => run(() => rabs.post(`/jobs/${job.id}/issue${resolve ? '/resolve' : ''}`, { note: note || null }), resolve ? 'Issue resolved' : 'Issue raised')}>
+        <Btn
+          variant={resolve ? 'success' : 'danger'}
+          loading={busy}
+          onClick={() => run(() => rabs.post(`/jobs/${job.id}/issue${resolve ? '/resolve' : ''}`, { note: note || null }), resolve ? 'Issue resolved' : 'Issue raised')}
+        >
           {resolve ? 'Mark resolved' : 'Raise issue'}
         </Btn>
       }
@@ -465,7 +590,7 @@ export function CustomerModal({ open, onClose, customer, onDone }: { open: boole
         city: c.city || null,
         postcode: c.postcode || null,
         source: c.source || null,
-        notes: c.notes || null
+        notes: c.notes || null,
       });
       toast.success('Customer updated');
       onDone();

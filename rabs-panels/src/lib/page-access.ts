@@ -15,7 +15,7 @@ const ALL_PAGES: NavPage[] = (() => {
 })();
 
 /** Routes every signed-in user may open regardless of page permissions. */
-const ALWAYS_ALLOWED = ['/', '/login', '/auth', '/modules', '/profile'];
+const ALWAYS_ALLOWED = ['/', '/login', '/auth', '/profile'];
 
 /** Pages the given role codes can open through the built-in role checks (sidebar + page guards). */
 export function builtInPagesForRoles(roleCodes: string[]): string[] {

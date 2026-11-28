@@ -8,7 +8,7 @@ import { toast } from 'sonner';
 import { UserCheck, AlertTriangle, Search } from 'lucide-react';
 import { useRabs } from '@/components/rabs/shell';
 import { Btn, Card, Field, Toggle, inputCls, textareaCls } from '@/components/rabs/ui';
-import { rabs, errMsg, addDays, isoDay } from '@/lib/rabs-api';
+import { rabs, errMsg, addDays, isoDay, type AreaUnit } from '@/lib/rabs-api';
 
 const DRAFT_KEY = 'rabs_enquiry_draft';
 
@@ -23,15 +23,21 @@ type Form = {
   source: string;
   notes: string;
   title: string;
+  areaUnit: AreaUnit;
+  siteAddress: string;
+  requiresFitting: boolean;
+  requiresDelivery: boolean;
   bookAppt: boolean;
   apptDate: string;
   apptTime: string;
+  preferredSlot: string;
+  durationMin: string;
   purpose: string;
   staffUserId: string;
   apptNotes: string;
 };
 
-const blank = (): Form => ({
+const blank = (defaultUnit: AreaUnit = 'm2'): Form => ({
   name: '',
   phone: '',
   email: '',
@@ -42,18 +48,24 @@ const blank = (): Form => ({
   source: '',
   notes: '',
   title: '',
+  areaUnit: defaultUnit,
+  siteAddress: '',
+  requiresFitting: true,
+  requiresDelivery: false,
   bookAppt: true,
   apptDate: addDays(isoDay(), 1),
   apptTime: '10:00',
+  preferredSlot: '',
+  durationMin: '60',
   purpose: 'measure',
   staffUserId: '',
-  apptNotes: ''
+  apptNotes: '',
 });
 
 export default function NewEnquiryPage() {
   const { meta } = useRabs();
-  const router = useRouter();
-  const [f, setF] = useState<Form>(blank);
+  const defaultUnit: AreaUnit = meta?.settings?.defaultAreaUnit === 'sqyd' ? 'sqyd' : 'm2';
+  const [f, setF] = useState<Form>(() => blank(defaultUnit));
   const [restored, setRestored] = useState(false);
   const [saving, setSaving] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -62,8 +74,8 @@ export default function NewEnquiryPage() {
   const [findQ, setFindQ] = useState('');
   const [found, setFound] = useState<any[] | null>(null);
   const loaded = useRef(false);
+  const router = useRouter();
 
-  // Repeat customer: open from a job ("New job for customer") with ?customer=ID, nothing is typed again.
   useEffect(() => {
     const cid = new URLSearchParams(window.location.search).get('customer');
     if (!cid || !/^\d+$/.test(cid)) return;
@@ -92,8 +104,8 @@ export default function NewEnquiryPage() {
       const raw = localStorage.getItem(DRAFT_KEY);
       if (raw) {
         const d = JSON.parse(raw);
-        if (d && (d.name || d.phone)) {
-          setF({ ...blank(), ...d });
+        if (d && (d.name || d.phone || d.title)) {
+          setF({ ...blank(defaultUnit), ...d });
           setRestored(true);
         }
       }
@@ -101,7 +113,7 @@ export default function NewEnquiryPage() {
       /* ignore bad draft */
     }
     loaded.current = true;
-  }, []);
+  }, [defaultUnit]);
 
   useEffect(() => {
     if (!loaded.current) return;
@@ -116,9 +128,16 @@ export default function NewEnquiryPage() {
 
   const surveyors = useMemo(() => {
     const s = (meta?.staff || []).filter((u) => u.status === 'active');
-    const rank = (u: any) => (u.roles.includes('SURVEYOR') || u.roles.includes('SALES_REP') ? 0 : u.roles.some((r: string) => ['ADMIN', 'OFFICE', 'SUPER_ADMIN'].includes(r)) ? 1 : 2);
+    const rank = (u: any) =>
+      u.roles.includes('SURVEYOR') || u.roles.includes('SALES_REP')
+        ? 0
+        : u.roles.some((r: string) => ['ADMIN', 'OFFICE', 'SUPER_ADMIN'].includes(r))
+          ? 1
+          : 2;
     return s.filter((u) => rank(u) < 2).sort((a, b) => rank(a) - rank(b));
   }, [meta]);
+
+  const apptSlots = meta?.settings?.appointmentSlots?.appointmentSlots || [];
 
   const checkDuplicates = async () => {
     if (existing) return;
@@ -155,11 +174,25 @@ export default function NewEnquiryPage() {
     try {
       const body: any = {
         title: f.title.trim() || null,
+        areaUnit: f.areaUnit,
+        siteAddress: f.siteAddress.trim() || null,
+        requiresFitting: f.requiresFitting,
+        requiresDelivery: f.requiresDelivery,
         notes: f.notes.trim() || null,
+        preferredDay: f.bookAppt ? f.apptDate : null,
+        preferredSlot: f.bookAppt && f.preferredSlot ? f.preferredSlot : null,
         allowDuplicate,
         appointment: f.bookAppt
-          ? { scheduledAt: new Date(`${f.apptDate}T${f.apptTime}`).toISOString(), purpose: f.purpose, staffUserId: f.staffUserId || null, notes: f.apptNotes.trim() || null }
-          : null
+          ? {
+              scheduledAt: new Date(`${f.apptDate}T${f.apptTime}`).toISOString(),
+              preferredDay: f.apptDate,
+              ...(f.preferredSlot ? { preferredSlot: f.preferredSlot, slot: f.preferredSlot } : {}),
+              durationMin: Number(f.durationMin) || 60,
+              purpose: f.purpose,
+              staffUserId: f.staffUserId || null,
+              notes: f.apptNotes.trim() || null,
+            }
+          : null,
       };
       if (existing) body.customerId = existing.id;
       else
@@ -171,7 +204,7 @@ export default function NewEnquiryPage() {
           addressLine2: f.addressLine2.trim() || null,
           city: f.city.trim() || null,
           postcode: f.postcode.trim().toUpperCase() || null,
-          source: f.source || null
+          source: f.source || null,
         };
       const res = await rabs.post('/enquiries', body);
       localStorage.removeItem(DRAFT_KEY);
@@ -203,7 +236,7 @@ export default function NewEnquiryPage() {
           <button
             className="text-sm text-muted-foreground underline"
             onClick={() => {
-              setF(blank());
+              setF(blank(defaultUnit));
               setRestored(false);
               setExisting(null);
               setDups([]);
@@ -341,11 +374,37 @@ export default function NewEnquiryPage() {
         )}
       </Card>
 
-      <Card title="Enquiry">
+      <Card title="Enquiry & Job Preferences">
         <div className="space-y-4">
           <Field label="What are they looking for?" hint="e.g. Carpet for lounge & stairs, new bed">
             <input className={inputCls} value={f.title} onChange={(e) => set('title', e.target.value)} />
           </Field>
+
+          <div className="grid sm:grid-cols-2 gap-4">
+            <Field label="Preferred area unit" group>
+              <div className="grid grid-cols-2 gap-2">
+                {(['m2', 'sqyd'] as const).map((u) => (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => set('areaUnit', u)}
+                    className={`h-11 rounded-xl border text-sm font-semibold ${f.areaUnit === u ? 'bg-brand text-white border-brand' : 'border-border'}`}
+                  >
+                    {u === 'm2' ? 'Square metres (m²)' : 'Square yards (sq yd)'}
+                  </button>
+                ))}
+              </div>
+            </Field>
+            <Field label="Site address (if different)">
+              <input className={inputCls} value={f.siteAddress} onChange={(e) => set('siteAddress', e.target.value)} placeholder="Leave blank to use customer address" />
+            </Field>
+          </div>
+
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Toggle checked={f.requiresFitting} onChange={(v) => set('requiresFitting', v)} label={<span className="font-semibold">Requires fitting</span>} />
+            <Toggle checked={f.requiresDelivery} onChange={(v) => set('requiresDelivery', v)} label={<span className="font-semibold">Requires delivery</span>} />
+          </div>
+
           <Field label="Notes">
             <textarea className={textareaCls} value={f.notes} onChange={(e) => set('notes', e.target.value)} placeholder="Anything the surveyor should know (parking, pets, access)…" />
           </Field>
@@ -363,6 +422,30 @@ export default function NewEnquiryPage() {
               <Field label="Time *">
                 <input type="time" step={900} className={inputCls} value={f.apptTime} onChange={(e) => set('apptTime', e.target.value)} />
               </Field>
+              {apptSlots.length > 0 && (
+                <Field label="Preferred time slot" className="sm:col-span-2" group>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {apptSlots.map((s) => (
+                      <button
+                        key={s.key}
+                        type="button"
+                        onClick={() => {
+                          set('preferredSlot', s.key);
+                          set('apptTime', s.startTime);
+                        }}
+                        className={`min-h-11 px-2 rounded-xl border text-sm font-semibold ${
+                          f.preferredSlot === s.key ? 'bg-brand text-white border-brand' : 'border-border'
+                        }`}
+                      >
+                        {s.label}
+                        <span className="block text-[10px] font-normal opacity-80">
+                          {s.startTime}–{s.endTime}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </Field>
+              )}
               <Field label="Purpose">
                 <select className={inputCls} value={f.purpose} onChange={(e) => set('purpose', e.target.value)}>
                   {meta?.appointmentPurposes.map((p) => (
@@ -370,6 +453,15 @@ export default function NewEnquiryPage() {
                       {p.label}
                     </option>
                   ))}
+                </select>
+              </Field>
+              <Field label="Duration">
+                <select className={inputCls} value={f.durationMin} onChange={(e) => set('durationMin', e.target.value)}>
+                  <option value="30">30 minutes</option>
+                  <option value="45">45 minutes</option>
+                  <option value="60">1 hour</option>
+                  <option value="90">1.5 hours</option>
+                  <option value="120">2 hours</option>
                 </select>
               </Field>
               <Field label="Surveyor">
@@ -382,7 +474,7 @@ export default function NewEnquiryPage() {
                   ))}
                 </select>
               </Field>
-              <Field label="Appointment notes" className="sm:col-span-2">
+              <Field label="Appointment notes">
                 <input className={inputCls} value={f.apptNotes} onChange={(e) => set('apptNotes', e.target.value)} placeholder="e.g. Park on the drive" />
               </Field>
             </div>
@@ -390,7 +482,7 @@ export default function NewEnquiryPage() {
         </div>
       </Card>
 
-      <div className="sticky bottom-20 md:bottom-4 z-10">
+      <div className="sticky bottom-20 lg:bottom-4 z-10">
         <Btn size="lg" className="w-full text-lg" loading={saving} onClick={() => submit(false)}>
           {f.bookAppt ? 'SAVE & BOOK APPOINTMENT' : 'SAVE ENQUIRY'}
         </Btn>

@@ -3,23 +3,27 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { Camera, ImagePlus, Minus, Plus, X } from 'lucide-react';
+import { Camera, ImagePlus, Minus, Plus, Search, X } from 'lucide-react';
 import clsx from 'clsx';
 import { useAreaUnit, useRabs } from './shell';
 import { Btn, Field, inputCls, textareaCls } from './ui';
-import { rabs, errMsg, gbp, num, areaText, areaUnitLabel, UNIT_LABEL } from '@/lib/rabs-api';
+import { rabs, errMsg, gbp, num, areaText, areaUnitLabel, UNIT_LABEL, type AreaUnit } from '@/lib/rabs-api';
 
 type Acc = { productId: string; name: string; unit: string; sellPrice?: number; suggestedQty: number; checked: boolean; qty: string };
 
 type RoomForm = {
   name: string;
-  unitInput: 'm' | 'ftin';
+  roomCategoryId: string;
+  categoryName: string;
+  measureMode: 'm' | 'ftin' | 'area';
   lengthM: string;
   widthM: string;
   lengthFt: string;
   lengthIn: string;
   widthFt: string;
   widthIn: string;
+  areaInput: string;
+  areaUnit: AreaUnit;
   doors: number;
   stairs: number;
   category: string;
@@ -30,34 +34,38 @@ type RoomForm = {
 
 const s = (v: any) => (v === null || v === undefined ? '' : String(v));
 
-function fromRoom(r: any | null, categoryOf: (pid: string) => string): RoomForm {
+function fromRoom(r: any | null, categoryOf: (pid: string) => string, defaultAreaUnit: AreaUnit): RoomForm {
+  const isDirectArea = r && !(Number(r.lengthM) > 0) && !(Number(r.widthM) > 0) && Number(r.areaM2) > 0;
+  const rUnit: AreaUnit = r?.areaUnit === 'sqyd' ? 'sqyd' : defaultAreaUnit;
   return {
     name: r?.name ?? '',
-    unitInput: r?.unitInput ?? 'm',
+    roomCategoryId: r?.roomCategoryId ? String(r.roomCategoryId) : '',
+    categoryName: r?.categoryName ?? r?.name ?? '',
+    measureMode: isDirectArea ? 'area' : (r?.unitInput ?? 'm'),
     lengthM: s(r?.lengthM || ''),
     widthM: s(r?.widthM || ''),
     lengthFt: s(r?.lengthFt ?? ''),
     lengthIn: s(r?.lengthIn ?? ''),
     widthFt: s(r?.widthFt ?? ''),
     widthIn: s(r?.widthIn ?? ''),
+    areaInput: isDirectArea ? s(rUnit === 'sqyd' ? r?.originalArea || r?.areaSqyd : r?.originalArea || r?.areaM2) : '',
+    areaUnit: rUnit,
     doors: r?.doors ?? 1,
     stairs: r?.stairs ?? 0,
     category: r?.productId ? categoryOf(r.productId) : '',
     productId: r?.productId ?? '',
     productQty: r?.productQty ? String(r.productQty) : '',
-    notes: r?.notes ?? ''
+    notes: r?.notes ?? '',
   };
 }
 
-/** Local draft key for a room: one for the room being added, one per existing room being edited. */
 export const roomDraftKey = (base: string, roomId?: string | null) => (roomId ? `${base}_room_${roomId}` : base);
 
-/** A draft is worth offering back only if something was actually typed. */
 export function draftHasContent(raw: string | null) {
   if (!raw) return false;
   try {
     const d = JSON.parse(raw);
-    return !!(d.name || d.lengthM || d.widthM || d.lengthFt || d.widthFt || d.productId || d.notes);
+    return !!(d.name || d.lengthM || d.widthM || d.lengthFt || d.widthFt || d.areaInput || d.productId || d.notes);
   } catch {
     return false;
   }
@@ -68,7 +76,7 @@ export function RoomEditor({
   room,
   draftKey,
   onSaved,
-  onCancel
+  onCancel,
 }: {
   measurementId: string;
   room: any | null;
@@ -76,7 +84,7 @@ export function RoomEditor({
   onSaved: (addAnother: boolean) => void;
   onCancel: () => void;
 }) {
-  const { meta, can } = useRabs();
+  const { meta, can, reload } = useRabs();
   const areaUnit = useAreaUnit();
   const products = useMemo(() => (meta?.products || []).filter((p: any) => p.kind !== 'accessory'), [meta]);
   const categoryOf = (pid: string) => products.find((p: any) => p.id === pid)?.category ?? '';
@@ -85,16 +93,23 @@ export function RoomEditor({
   const [f, setF] = useState<RoomForm>(() => {
     if (restored) {
       try {
-        return { ...fromRoom(room, categoryOf), ...JSON.parse(localStorage.getItem(key) as string) };
+        return { ...fromRoom(room, categoryOf, areaUnit), ...JSON.parse(localStorage.getItem(key) as string) };
       } catch {
         /* ignore */
       }
     }
-    return fromRoom(room, categoryOf);
+    return fromRoom(room, categoryOf, areaUnit);
   });
   const [preview, setPreview] = useState<any>(null);
   const [previewErr, setPreviewErr] = useState<string | null>(null);
   const [accs, setAccs] = useState<Acc[]>([]);
+  const [allAccs, setAllAccs] = useState<any[]>([]);
+  const [accSearch, setAccSearch] = useState('');
+  const [showMoreAcc, setShowMoreAcc] = useState(false);
+  const [addingCat, setAddingCat] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [addingAcc, setAddingAcc] = useState(false);
+  const [newAcc, setNewAcc] = useState({ name: '', sellPrice: '', unit: 'item' });
   const [files, setFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
   const camRef = useRef<HTMLInputElement>(null);
@@ -102,33 +117,68 @@ export function RoomEditor({
   const dirty = useRef(false);
   const initialAccs = useRef<any[] | null>(room ? room.accessories : null);
 
+  useEffect(() => {
+    rabs
+      .get<any[]>('/accessories')
+      .then((res) => setAllAccs(Array.isArray(res) ? res : []))
+      .catch(() => setAllAccs([]));
+  }, []);
+
+  const roomCategories = useMemo(() => {
+    if (meta?.roomCategories?.length) return meta.roomCategories.filter((c) => c.isActive !== false);
+    return (meta?.roomTypes || []).map((name, i) => ({ id: '', name, sortOrder: i, isActive: true }));
+  }, [meta?.roomCategories, meta?.roomTypes]);
+
   const product = products.find((p: any) => p.id === f.productId);
   const perItem = product?.calcMethod === 'per_item';
 
-  // Autosave what has been typed so a reload, a dropped signal or a closed tab never loses a room.
   useEffect(() => {
     if (!dirty.current && !restored) return;
     const t = setTimeout(() => localStorage.setItem(key, JSON.stringify(f)), 300);
     return () => clearTimeout(t);
   }, [f, key, restored]);
 
-  const dimsBody = () => ({
-    unitInput: f.unitInput,
-    lengthM: f.unitInput === 'm' && f.lengthM ? Number(f.lengthM) : null,
-    widthM: f.unitInput === 'm' && f.widthM ? Number(f.widthM) : null,
-    lengthFt: f.unitInput === 'ftin' && f.lengthFt ? Number(f.lengthFt) : null,
-    lengthIn: f.unitInput === 'ftin' && f.lengthIn ? Number(f.lengthIn) : null,
-    widthFt: f.unitInput === 'ftin' && f.widthFt ? Number(f.widthFt) : null,
-    widthIn: f.unitInput === 'ftin' && f.widthIn ? Number(f.widthIn) : null,
-    doors: f.doors,
-    stairs: f.stairs,
-    productId: f.productId || null,
-    productQty: perItem && f.productQty ? Number(f.productQty) : null
-  });
+  const dimsBody = () => {
+    if (f.measureMode === 'area') {
+      return {
+        unitInput: 'm' as const,
+        areaUnit: f.areaUnit,
+        areaInput: f.areaInput ? Number(f.areaInput) : null,
+        lengthM: null,
+        widthM: null,
+        lengthFt: null,
+        lengthIn: null,
+        widthFt: null,
+        widthIn: null,
+        doors: f.doors,
+        stairs: f.stairs,
+        productId: f.productId || null,
+        productQty: perItem && f.productQty ? Number(f.productQty) : null,
+      };
+    }
+    return {
+      unitInput: f.measureMode,
+      areaUnit: f.areaUnit,
+      lengthM: f.measureMode === 'm' && f.lengthM ? Number(f.lengthM) : null,
+      widthM: f.measureMode === 'm' && f.widthM ? Number(f.widthM) : null,
+      lengthFt: f.measureMode === 'ftin' && f.lengthFt ? Number(f.lengthFt) : null,
+      lengthIn: f.measureMode === 'ftin' && f.lengthIn ? Number(f.lengthIn) : null,
+      widthFt: f.measureMode === 'ftin' && f.widthFt ? Number(f.widthFt) : null,
+      widthIn: f.measureMode === 'ftin' && f.widthIn ? Number(f.widthIn) : null,
+      doors: f.doors,
+      stairs: f.stairs,
+      productId: f.productId || null,
+      productQty: perItem && f.productQty ? Number(f.productQty) : null,
+    };
+  };
 
-  // Live m² / sq yd / quantity preview (server does the maths so it always matches the quote)
   useEffect(() => {
-    const hasDims = f.unitInput === 'm' ? Number(f.lengthM) > 0 && Number(f.widthM) > 0 : Number(f.lengthFt) + Number(f.lengthIn) > 0 && Number(f.widthFt) + Number(f.widthIn) > 0;
+    const hasDims =
+      f.measureMode === 'area'
+        ? Number(f.areaInput) > 0
+        : f.measureMode === 'm'
+          ? Number(f.lengthM) > 0 && Number(f.widthM) > 0
+          : Number(f.lengthFt) + Number(f.lengthIn) > 0 && Number(f.widthFt) + Number(f.widthIn) > 0;
     if (!hasDims && !perItem) {
       setPreview(null);
       setPreviewErr(null);
@@ -140,15 +190,29 @@ export function RoomEditor({
         const p = await rabs.post('/calc/room', { name: f.name || 'Room', ...dimsBody() });
         setPreview(p);
         setPreviewErr(null);
-        setAccs((prev) =>
-          (p.accessories || []).map((a: any) => {
+        setAccs((prev) => {
+          const suggested = (p.accessories || []).map((a: any) => {
             const old = prev.find((x) => x.productId === a.productId);
             const saved = initialAccs.current?.find((x: any) => x.productId === a.productId);
             const checked = old ? old.checked : initialAccs.current ? !!saved : a.defaultSelected;
             const qty = old && old.qty !== String(old.suggestedQty) ? old.qty : saved && !old ? String(saved.qty) : String(a.suggestedQty);
             return { ...a, checked, qty };
-          })
-        );
+          });
+          // Keep any manually added catalogue accessories checked
+          const manual = prev.filter((x) => x.checked && !suggested.some((s: Acc) => s.productId === x.productId));
+          const savedExtras = (initialAccs.current || [])
+            .filter((sa: any) => !suggested.some((s: Acc) => s.productId === sa.productId) && !manual.some((m) => m.productId === sa.productId))
+            .map((sa: any) => ({
+              productId: sa.productId,
+              name: sa.name,
+              unit: sa.unit || 'item',
+              sellPrice: sa.sellPrice,
+              suggestedQty: Number(sa.qty || 1),
+              checked: true,
+              qty: String(sa.qty || 1),
+            }));
+          return [...suggested, ...manual, ...savedExtras];
+        });
         initialAccs.current = null;
       } catch (e) {
         setPreviewErr(errMsg(e));
@@ -156,11 +220,85 @@ export function RoomEditor({
     }, 300);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [f.unitInput, f.lengthM, f.widthM, f.lengthFt, f.lengthIn, f.widthFt, f.widthIn, f.doors, f.stairs, f.productId, f.productQty]);
+  }, [f.measureMode, f.areaInput, f.areaUnit, f.lengthM, f.widthM, f.lengthFt, f.lengthIn, f.widthFt, f.widthIn, f.doors, f.stairs, f.productId, f.productQty]);
 
   const set = <K extends keyof RoomForm>(k: K, v: RoomForm[K]) => {
     dirty.current = true;
     setF((p) => ({ ...p, [k]: v }));
+  };
+
+  const selectCategory = (cat: { id: string; name: string }) => {
+    dirty.current = true;
+    setF((p) => ({
+      ...p,
+      roomCategoryId: cat.id || '',
+      categoryName: cat.name,
+      name: cat.name,
+    }));
+  };
+
+  const createCategory = async () => {
+    if (!newCatName.trim()) return;
+    try {
+      const created = await rabs.post('/admin/room-categories', { name: newCatName.trim() });
+      await reload();
+      selectCategory({ id: String(created.id), name: created.name });
+      setNewCatName('');
+      setAddingCat(false);
+      toast.success(`Category "${created.name}" added`);
+    } catch (e) {
+      toast.error(errMsg(e));
+    }
+  };
+
+  const createAccessory = async () => {
+    if (!newAcc.name.trim()) return toast.error('Accessory name is required');
+    try {
+      const created = await rabs.post('/admin/accessories', {
+        name: newAcc.name.trim(),
+        sellPrice: Number(newAcc.sellPrice || 0),
+        unit: newAcc.unit,
+      });
+      setAllAccs((prev) => [created, ...prev]);
+      setAccs((prev) => [
+        ...prev,
+        {
+          productId: created.id,
+          name: created.name,
+          unit: created.unit,
+          sellPrice: created.sellPrice,
+          suggestedQty: 1,
+          checked: true,
+          qty: '1',
+        },
+      ]);
+      setNewAcc({ name: '', sellPrice: '', unit: 'item' });
+      setAddingAcc(false);
+      toast.success(`Accessory "${created.name}" added`);
+    } catch (e) {
+      toast.error(errMsg(e));
+    }
+  };
+
+  const toggleCatalogueAcc = (a: any) => {
+    setAccs((prev) => {
+      const idx = prev.findIndex((x) => x.productId === a.id);
+      if (idx >= 0) {
+        return prev.map((x, j) => (j === idx ? { ...x, checked: !x.checked } : x));
+      }
+      return [
+        ...prev,
+        {
+          productId: a.id,
+          name: a.name,
+          unit: a.unit || 'item',
+          sellPrice: a.sellPrice,
+          suggestedQty: 1,
+          checked: true,
+          qty: '1',
+        },
+      ];
+    });
   };
 
   const cancel = () => {
@@ -174,7 +312,14 @@ export function RoomEditor({
     if (!f.productId) return toast.error('Choose a product for this room');
     setSaving(true);
     try {
-      const body = { name: f.name.trim(), notes: f.notes || null, ...dimsBody(), accessories: accs.filter((a) => a.checked && Number(a.qty) > 0).map((a) => ({ productId: a.productId, qty: Number(a.qty) })) };
+      const body = {
+        name: f.name.trim(),
+        roomCategoryId: f.roomCategoryId || null,
+        categoryName: f.categoryName || f.name.trim(),
+        notes: f.notes || null,
+        ...dimsBody(),
+        accessories: accs.filter((a) => a.checked && Number(a.qty) > 0).map((a) => ({ productId: a.productId, qty: Number(a.qty) })),
+      };
       const saved = room ? await rabs.patch(`/rooms/${room.id}`, body) : await rabs.post(`/measurements/${measurementId}/rooms`, body);
       const roomId = saved?.id ?? saved?.room?.id ?? room?.id;
       if (files.length && roomId) {
@@ -193,6 +338,11 @@ export function RoomEditor({
   const catList = meta?.categories || [];
   const catProducts = products.filter((p: any) => !f.category || p.category === f.category);
   const existingPhotos = room?.photos?.length ?? 0;
+  const filteredExtraAccs = allAccs.filter(
+    (a) =>
+      !accs.some((x) => x.productId === a.id) &&
+      (!accSearch.trim() || String(a.name).toLowerCase().includes(accSearch.trim().toLowerCase()))
+  );
 
   return (
     <div className="space-y-4">
@@ -206,41 +356,87 @@ export function RoomEditor({
               localStorage.removeItem(key);
               dirty.current = false;
               setRestored(false);
-              setF(fromRoom(room, categoryOf));
+              setF(fromRoom(room, categoryOf, areaUnit));
             }}
           >
             Start again
           </button>
         </div>
       )}
-      <Field label="Room">
-        <input list="rabs-room-types" className={inputCls} value={f.name} onChange={(e) => set('name', e.target.value)} placeholder="e.g. Lounge" />
-        <datalist id="rabs-room-types">
-          {meta?.roomTypes.map((r) => (
-            <option key={r} value={r} />
-          ))}
-        </datalist>
-        <div className="flex gap-2 overflow-x-auto mt-2 pb-1">
-          {meta?.roomTypes.slice(0, 12).map((r) => (
-            <button key={r} type="button" onClick={() => set('name', r)} className={clsx('shrink-0 h-8 px-3 rounded-full border text-xs font-semibold', f.name === r ? 'bg-brand text-white border-brand' : 'border-border')}>
-              {r}
-            </button>
-          ))}
-        </div>
-      </Field>
 
       <div>
         <div className="flex items-center justify-between mb-1.5">
+          <span className="text-sm font-semibold">Room / Area</span>
+          {can('admin') && (
+            <button type="button" onClick={() => setAddingCat((v) => !v)} className="text-xs font-semibold text-brand hover:underline">
+              + New category
+            </button>
+          )}
+        </div>
+        {addingCat && (
+          <div className="flex gap-2 mb-2">
+            <input className={inputCls} value={newCatName} onChange={(e) => setNewCatName(e.target.value)} placeholder="New room/area category name" />
+            <Btn size="sm" onClick={createCategory}>
+              Add
+            </Btn>
+          </div>
+        )}
+        <input
+          list="rabs-room-types"
+          className={inputCls}
+          value={f.name}
+          onChange={(e) => {
+            set('name', e.target.value);
+            const hit = roomCategories.find((c) => c.name.toLowerCase() === e.target.value.trim().toLowerCase());
+            if (hit) set('roomCategoryId', hit.id);
+          }}
+          placeholder="e.g. Lounge"
+        />
+        <datalist id="rabs-room-types">
+          {roomCategories.map((c) => (
+            <option key={c.name} value={c.name} />
+          ))}
+        </datalist>
+        <div className="flex gap-2 overflow-x-auto mt-2 pb-1">
+          {roomCategories.slice(0, 14).map((c) => (
+            <button
+              key={c.name}
+              type="button"
+              onClick={() => selectCategory(c)}
+              className={clsx(
+                'shrink-0 h-8 px-3 rounded-full border text-xs font-semibold',
+                f.name === c.name ? 'bg-brand text-white border-brand' : 'border-border'
+              )}
+            >
+              {c.name}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between mb-1.5 gap-2 flex-wrap">
           <span className="text-sm font-semibold">Measurements</span>
           <div className="inline-flex rounded-lg bg-muted p-0.5">
-            {(['m', 'ftin'] as const).map((u) => (
-              <button key={u} type="button" onClick={() => set('unitInput', u)} className={clsx('h-8 px-3 rounded-md text-xs font-bold', f.unitInput === u ? 'bg-background shadow' : 'text-muted-foreground')}>
-                {u === 'm' ? 'Metres' : 'Feet & inches'}
+            {(
+              [
+                ['m', 'Metres'],
+                ['ftin', 'Feet & in'],
+                ['area', 'Area only'],
+              ] as const
+            ).map(([u, label]) => (
+              <button
+                key={u}
+                type="button"
+                onClick={() => set('measureMode', u)}
+                className={clsx('h-8 px-3 rounded-md text-xs font-bold', f.measureMode === u ? 'bg-background shadow' : 'text-muted-foreground')}
+              >
+                {label}
               </button>
             ))}
           </div>
         </div>
-        {f.unitInput === 'm' ? (
+        {f.measureMode === 'm' ? (
           <div className="grid grid-cols-2 gap-3">
             <Field label="Length (m)">
               <input className={`${inputCls} text-lg font-bold`} inputMode="decimal" value={f.lengthM} onChange={(e) => set('lengthM', e.target.value.replace(/[^\d.]/g, ''))} placeholder="0.00" />
@@ -249,7 +445,7 @@ export function RoomEditor({
               <input className={`${inputCls} text-lg font-bold`} inputMode="decimal" value={f.widthM} onChange={(e) => set('widthM', e.target.value.replace(/[^\d.]/g, ''))} placeholder="0.00" />
             </Field>
           </div>
-        ) : (
+        ) : f.measureMode === 'ftin' ? (
           <div className="grid grid-cols-2 gap-3">
             <div>
               <span className="block text-sm font-semibold mb-1.5">Length</span>
@@ -265,6 +461,32 @@ export function RoomEditor({
                 <input className={`${inputCls} text-lg font-bold`} inputMode="decimal" value={f.widthIn} onChange={(e) => set('widthIn', e.target.value.replace(/[^\d.]/g, ''))} placeholder="in" aria-label="Width inches" />
               </div>
             </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label={`Total area (${areaUnitLabel(f.areaUnit)})`}>
+              <input
+                className={`${inputCls} text-lg font-bold`}
+                inputMode="decimal"
+                value={f.areaInput}
+                onChange={(e) => set('areaInput', e.target.value.replace(/[^\d.]/g, ''))}
+                placeholder="0.00"
+              />
+            </Field>
+            <Field label="Unit" group>
+              <div className="grid grid-cols-2 gap-2">
+                {(['m2', 'sqyd'] as const).map((u) => (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => set('areaUnit', u)}
+                    className={clsx('h-12 rounded-xl border text-sm font-bold', f.areaUnit === u ? 'bg-brand text-white border-brand' : 'border-border')}
+                  >
+                    {areaUnitLabel(u)}
+                  </button>
+                ))}
+              </div>
+            </Field>
           </div>
         )}
         {preview && (preview.areaM2 > 0 || perItem) && (
@@ -318,9 +540,50 @@ export function RoomEditor({
         )}
       </div>
 
-      {accs.length > 0 && (
-        <div>
-          <span className="block text-sm font-semibold mb-1.5">Accessories</span>
+      {/* Accessories (auto-suggested + full catalogue search) */}
+      <div>
+        <div className="flex items-center justify-between mb-1.5">
+          <span className="text-sm font-semibold">Accessories</span>
+          <div className="flex gap-3">
+            {allAccs.length > 0 && (
+              <button type="button" onClick={() => setShowMoreAcc((v) => !v)} className="text-xs font-semibold text-brand hover:underline">
+                {showMoreAcc ? 'Hide catalogue' : '+ Browse catalogue'}
+              </button>
+            )}
+            {can('admin') && (
+              <button type="button" onClick={() => setAddingAcc((v) => !v)} className="text-xs font-semibold text-brand hover:underline">
+                + New accessory
+              </button>
+            )}
+          </div>
+        </div>
+
+        {addingAcc && (
+          <div className="mb-2 rounded-xl border border-border p-3 space-y-2 bg-muted/20">
+            <div className="grid grid-cols-3 gap-2">
+              <input className={`${inputCls} col-span-3 sm:col-span-1`} placeholder="Name" value={newAcc.name} onChange={(e) => setNewAcc({ ...newAcc, name: e.target.value })} />
+              <input className={inputCls} inputMode="decimal" placeholder="Price (£)" value={newAcc.sellPrice} onChange={(e) => setNewAcc({ ...newAcc, sellPrice: e.target.value.replace(/[^\d.]/g, '') })} />
+              <select className={inputCls} value={newAcc.unit} onChange={(e) => setNewAcc({ ...newAcc, unit: e.target.value })}>
+                <option value="item">item</option>
+                <option value="m2">m²</option>
+                <option value="sqyd">sq yd</option>
+                <option value="linear_m">linear m</option>
+                <option value="pack">pack</option>
+                <option value="roll">roll</option>
+              </select>
+            </div>
+            <div className="flex justify-end gap-2">
+              <Btn size="sm" variant="secondary" onClick={() => setAddingAcc(false)}>
+                Cancel
+              </Btn>
+              <Btn size="sm" onClick={createAccessory}>
+                Create &amp; select
+              </Btn>
+            </div>
+          </div>
+        )}
+
+        {accs.length > 0 && (
           <div className="space-y-2">
             {accs.map((a, i) => (
               <div key={a.productId} className={clsx('flex items-center gap-3 rounded-xl border px-3 py-2', a.checked ? 'border-brand bg-brand/5' : 'border-border')}>
@@ -352,8 +615,41 @@ export function RoomEditor({
               </div>
             ))}
           </div>
-        </div>
-      )}
+        )}
+
+        {showMoreAcc && (
+          <div className="mt-2 rounded-xl border border-border p-3 space-y-2 bg-muted/20">
+            <div className="relative">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <input
+                className={`${inputCls} h-10 pl-9 text-sm`}
+                value={accSearch}
+                onChange={(e) => setAccSearch(e.target.value)}
+                placeholder="Search accessories catalogue…"
+              />
+            </div>
+            <div className="max-h-44 overflow-y-auto divide-y divide-border/50">
+              {filteredExtraAccs.length === 0 ? (
+                <div className="text-xs text-muted-foreground py-2 text-center">No additional matching accessories.</div>
+              ) : (
+                filteredExtraAccs.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => toggleCatalogueAcc(a)}
+                    className="w-full text-left py-2 px-2 hover:bg-muted rounded-lg flex items-center justify-between gap-2 text-sm"
+                  >
+                    <span className="font-medium truncate">{a.name}</span>
+                    <span className="text-xs text-muted-foreground shrink-0">
+                      {a.sellPrice !== undefined ? `${gbp(a.sellPrice)}/${UNIT_LABEL[a.unit] || a.unit}` : UNIT_LABEL[a.unit] || a.unit}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+      </div>
 
       <div>
         <span className="block text-sm font-semibold mb-1.5">Photos</span>
@@ -408,7 +704,7 @@ export function RoomEditor({
           SAVE ROOM
         </Btn>
         <Btn className="col-span-2" size="lg" loading={saving} onClick={() => save(true)}>
-          SAVE & ADD NEXT ROOM →
+          SAVE &amp; ADD NEXT ROOM →
         </Btn>
       </div>
     </div>

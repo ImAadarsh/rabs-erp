@@ -38,7 +38,9 @@ function LoginContent() {
     try {
       const res = await login({ email, password });
       setSession(res.accessToken, res.refreshToken, res.user);
-      router.replace('/modules');
+      const next = searchParams.get('next');
+      const target = next && next.startsWith('/') && !next.startsWith('//') ? next : '/rabs';
+      router.replace(target);
     } catch (e: any) {
       const message =
         e?.response?.data?.error?.message ??
