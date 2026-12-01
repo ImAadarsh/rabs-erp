@@ -231,6 +231,60 @@ class _JobDetailPageState extends ConsumerState<JobDetailPage> {
     await _act(() => ref.read(rabsRepoProvider).visitStage(widget.jobId, step.stage, appointmentId: appt?['id']?.toString()), '${step.label} — recorded');
   }
 
+  Future<void> _viewCheckpoint(VisitStep step, dynamic when, Map? appt, Map job) async {
+    final rooms = ((_agg?['measurement'] as Map?)?['rooms'] as List?) ?? [];
+    final quote = asMap(asMap(_agg?['currentQuote'])['quote']);
+    final bookings = (_agg?['bookings'] as List?) ?? [];
+    await showRabsSheet<void>(
+      context,
+      title: step.label,
+      subtitle: when != null ? 'Recorded ${fmtDateTime(when)}' : 'Completed checkpoint',
+      builder: (ctx, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (appt != null && appt.isNotEmpty) ...[
+            _kv('Appointment', fmtDateTime(appt['scheduledAt'])),
+            _kv('Staff', nz(appt['staffName'], 'Unassigned')),
+            if (nz(appt['customerNotes'], '').isNotEmpty) _kv('Customer notes', nz(appt['customerNotes'])),
+            if (nz(appt['notes'], '').isNotEmpty) _kv('Visit notes', nz(appt['notes'])),
+          ],
+          if (step.stage == 'measured') ...[
+            const Divider(height: 20),
+            _kv('Measured rooms', '${rooms.length}'),
+            if (rooms.isNotEmpty)
+              for (final r in rooms.whereType<Map>().take(6))
+                _kv(nz(r['name'], 'Room'), fmtBothAreas(sqm: areasOf(r).sqm, sqyd: areasOf(r).sqyd)),
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                context.push('/staff/jobs/${widget.jobId}/measure');
+              },
+              icon: const Icon(Icons.straighten),
+              label: const Text('Open measurement sheet'),
+            ),
+          ],
+          if (step.stage == 'work_in_progress' && bookings.isNotEmpty) ...[
+            const Divider(height: 20),
+            for (final b in bookings.whereType<Map>().take(3))
+              _kv(humanStatus(b['type']), '${fmtDate(b['scheduledDate'])} · ${nz(b['staffName'], 'Unassigned')}'),
+          ],
+          if (step.stage == 'completed' && quote['id'] != null) ...[
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                context.push('/staff/jobs/${widget.jobId}/quote');
+              },
+              icon: const Icon(Icons.request_quote_outlined),
+              label: const Text('View quotation'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Future<void> _showPayment(String mode) async {
     final money = _agg?['money'] as Map?;
     final amountCtrl = TextEditingController(
@@ -527,6 +581,12 @@ class _JobDetailPageState extends ConsumerState<JobDetailPage> {
         children: [
           if (phone.isNotEmpty) TextButton.icon(onPressed: () => launchPhone(phone), icon: const Icon(Icons.phone), label: const Text('Call customer')),
           if (site.isNotEmpty) TextButton.icon(onPressed: () => launchMaps(site), icon: const Icon(Icons.map), label: const Text('Directions')),
+          if (user?.can('customers') == true && customer['id'] != null)
+            TextButton.icon(
+              onPressed: () => context.push('/staff/new?customerId=${customer['id']}'),
+              icon: const Icon(Icons.add_circle_outline),
+              label: const Text('New enquiry'),
+            ),
         ],
       ),
       if (steps.isNotEmpty) ...[
@@ -675,6 +735,7 @@ class _JobDetailPageState extends ConsumerState<JobDetailPage> {
               busy: _busy,
               canAct: canAct,
               onStage: (s) => _stage(s, appt),
+              onViewDone: (s, when) => _viewCheckpoint(s, when, appt, job),
             ),
           if (canAct) ...[
             const SizedBox(height: 4),

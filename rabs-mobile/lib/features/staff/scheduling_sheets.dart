@@ -26,11 +26,26 @@ Future<bool> showAppointmentSheet(
   final repo = ref.read(rabsRepoProvider);
   final slots = repo.configuredSlots(meta);
   final staff = metaStaff(meta);
-  final purposes = (meta?['appointmentPurposes'] as List?)?.map((e) => '$e').toList() ?? const ['measure', 'consultation', 'sample', 'snag'];
+  final rawPurposes = meta?['appointmentPurposes'] as List?;
+  final purposes = <({String value, String label})>[
+    if (rawPurposes != null && rawPurposes.isNotEmpty)
+      for (final e in rawPurposes)
+        if (e is Map)
+          (value: '${e['value'] ?? ''}', label: nz(e['label'], _purposeLabel('${e['value'] ?? ''}')))
+        else
+          (value: '$e', label: _purposeLabel('$e'))
+    else ...[
+      (value: 'measure', label: 'Measure & quote'),
+      (value: 'consultation', label: 'Showroom consultation'),
+      (value: 'sample', label: 'Bring samples'),
+      (value: 'snag', label: 'Snag / aftercare visit'),
+    ],
+  ].where((p) => p.value.isNotEmpty).toList();
 
   DateTime? day = initialDay ?? DateTime.now().add(const Duration(days: 1));
   TimeSlot? slot = slots.isNotEmpty ? slots.first : null;
-  String purposeV = purposes.contains(purpose) ? purpose : purposes.first;
+  TimeOfDay? exactTime;
+  String purposeV = purposes.any((p) => p.value == purpose) ? purpose : purposes.first.value;
   String? staffId = staff.isNotEmpty ? '${staff.first['id']}' : null;
   final notes = TextEditingController();
   String? error;
@@ -46,11 +61,31 @@ Future<bool> showAppointmentSheet(
         const Text('Day', style: TextStyle(fontWeight: FontWeight.w800)),
         DayStrip(selected: day, onChanged: (d) => setLocal(() => day = d), skipSundays: false),
         const Text('Time slot', style: TextStyle(fontWeight: FontWeight.w800)),
-        SlotPicker(slots: slots, selectedId: slot?.id, onChanged: (s) => setLocal(() => slot = s)),
+        SlotPicker(
+          slots: slots,
+          selectedId: slot?.id,
+          onChanged: (s) => setLocal(() {
+            slot = s;
+            exactTime = parseHm(s.start);
+          }),
+        ),
+        PickerField(
+          label: 'Exact arrival time (optional)',
+          value: exactTime == null ? null : fmtHm(exactTime!),
+          icon: Icons.schedule,
+          placeholder: slot == null ? 'Tap to choose' : 'Starts ${slot!.start}',
+          onTap: () async {
+            final t = await showTimePicker(
+              context: ctx,
+              initialTime: exactTime ?? parseHm(slot?.start) ?? const TimeOfDay(hour: 9, minute: 0),
+            );
+            if (t != null) setLocal(() => exactTime = t);
+          },
+        ),
         RabsDropdown<String>(
           label: 'Purpose',
           value: purposeV,
-          items: [for (final p in purposes) DropdownMenuItem(value: p, child: Text(_purposeLabel(p)))],
+          items: [for (final p in purposes) DropdownMenuItem(value: p.value, child: Text(p.label))],
           onChanged: (v) => setLocal(() => purposeV = v ?? purposeV),
         ),
         if (staff.isNotEmpty)
@@ -75,7 +110,16 @@ Future<bool> showAppointmentSheet(
                     error = null;
                   });
                   try {
-                    await repo.bookAppointment(jobId, day: day!, slot: slot!, purpose: purposeV, staffUserId: staffId, notes: notes.text);
+                    await repo.bookAppointment(
+                      jobId,
+                      day: day!,
+                      slot: slot!,
+                      startHour: exactTime?.hour,
+                      startMinute: exactTime?.minute,
+                      purpose: purposeV,
+                      staffUserId: staffId,
+                      notes: notes.text,
+                    );
                     if (ctx.mounted) Navigator.pop(ctx, true);
                   } catch (e) {
                     setLocal(() {
@@ -86,7 +130,9 @@ Future<bool> showAppointmentSheet(
                 },
           child: busy
               ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
-              : Text(day == null || slot == null ? 'Book appointment' : 'Book ${fmtDate(day)} · ${slot!.label}'),
+              : Text(day == null || slot == null
+                  ? 'Book appointment'
+                  : 'Book ${fmtDate(day)} · ${exactTime != null ? fmtHm(exactTime!) : slot!.label}'),
         ),
       ],
     ),

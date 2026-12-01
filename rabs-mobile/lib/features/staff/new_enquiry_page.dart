@@ -5,12 +5,14 @@ import 'package:go_router/go_router.dart';
 import '../../core/api_client.dart';
 import '../../core/meta_provider.dart';
 import '../../core/rabs_repo.dart';
+import '../../shared/forms.dart';
 import '../../shared/responsive.dart';
 import '../../shared/slot_picker.dart';
 import '../../shared/widgets.dart';
 
 class NewEnquiryPage extends ConsumerStatefulWidget {
-  const NewEnquiryPage({super.key});
+  const NewEnquiryPage({super.key, this.initialCustomerId});
+  final String? initialCustomerId;
 
   @override
   ConsumerState<NewEnquiryPage> createState() => _NewEnquiryPageState();
@@ -33,6 +35,7 @@ class _NewEnquiryPageState extends ConsumerState<NewEnquiryPage> {
   bool _bookVisit = false;
   DateTime? _day;
   TimeSlot? _slot;
+  TimeOfDay? _exactTime;
   List<TimeSlot> _slots = TimeSlot.defaults();
 
   @override
@@ -41,6 +44,21 @@ class _NewEnquiryPageState extends ConsumerState<NewEnquiryPage> {
     ref.read(rabsMetaProvider.future).then((m) {
       if (mounted) setState(() => _slots = ref.read(rabsRepoProvider).configuredSlots(m));
     });
+    final cid = widget.initialCustomerId?.trim();
+    if (cid != null && cid.isNotEmpty) {
+      _loadInitialCustomer(cid);
+    }
+  }
+
+  Future<void> _loadInitialCustomer(String cid) async {
+    try {
+      final c = await ref.read(dioProvider).rabsGet('/customers/$cid');
+      if (mounted && c is Map) {
+        _pickExisting(Map<String, dynamic>.from(c));
+      }
+    } catch (_) {
+      // Ignore if customer could not be loaded; user can still search.
+    }
   }
 
   @override
@@ -81,13 +99,10 @@ class _NewEnquiryPageState extends ConsumerState<NewEnquiryPage> {
     }
   }
 
-  void _pickExisting(Map<String, dynamic> c) {
-    if (c['fromJob'] == true && c['jobId'] != null) {
-      context.go('/staff/jobs/${c['jobId']}');
-      return;
-    }
+  Future<void> _pickExisting(Map<String, dynamic> c) async {
+    final id = '${c['id']}';
     setState(() {
-      _existingCustomerId = '${c['id']}';
+      _existingCustomerId = id;
       _name.text = '${c['name'] ?? ''}';
       _phone.text = '${c['phone'] ?? ''}';
       _email.text = '${c['email'] ?? ''}';
@@ -97,6 +112,19 @@ class _NewEnquiryPageState extends ConsumerState<NewEnquiryPage> {
       _hits = [];
       _search.clear();
     });
+    if (c['fromJob'] == true) {
+      try {
+        final full = await ref.read(dioProvider).rabsGet('/customers/$id');
+        if (mounted && full is Map && _existingCustomerId == id) {
+          setState(() {
+            _email.text = '${full['email'] ?? ''}';
+            _line1.text = '${full['addressLine1'] ?? ''}';
+            _city.text = '${full['city'] ?? ''}';
+            _postcode.text = '${full['postcode'] ?? ''}';
+          });
+        }
+      } catch (_) {}
+    }
   }
 
   void _clearExisting() {
@@ -143,7 +171,13 @@ class _NewEnquiryPageState extends ConsumerState<NewEnquiryPage> {
       var visitNote = '';
       if (_bookVisit && jobId != null) {
         try {
-          await ref.read(rabsRepoProvider).bookAppointment('$jobId', day: _day!, slot: _slot!);
+          await ref.read(rabsRepoProvider).bookAppointment(
+                '$jobId',
+                day: _day!,
+                slot: _slot!,
+                startHour: _exactTime?.hour,
+                startMinute: _exactTime?.minute,
+              );
           visitNote = ' and visit booked';
         } catch (e) {
           visitNote = ' — but the visit could not be booked (${apiErrorMessage(e)}). Book it from the job.';
@@ -200,8 +234,15 @@ class _NewEnquiryPageState extends ConsumerState<NewEnquiryPage> {
                   dense: true,
                   title: Text('${c['name']}'),
                   subtitle: Text(c['fromJob'] == true
-                      ? 'Existing job ${c['jobNumber']} · ${c['phone'] ?? ''}'
+                      ? 'Existing customer (job ${c['jobNumber']}) · ${c['phone'] ?? ''} · Tap to start new enquiry'
                       : '${c['phone'] ?? ''} · ${c['postcode'] ?? ''}'),
+                  trailing: c['fromJob'] == true && c['jobId'] != null
+                      ? IconButton(
+                          icon: const Icon(Icons.open_in_new, size: 18),
+                          tooltip: 'Open existing job ${c['jobNumber']}',
+                          onPressed: () => context.go('/staff/jobs/${c['jobId']}'),
+                        )
+                      : null,
                   onTap: () => _pickExisting(c),
                 )),
           ],
@@ -249,7 +290,28 @@ class _NewEnquiryPageState extends ConsumerState<NewEnquiryPage> {
             const SizedBox(height: 6),
             DayStrip(selected: _day, onChanged: (d) => setState(() => _day = d), skipSundays: true),
             const SizedBox(height: 10),
-            SlotPicker(slots: _slots, selectedId: _slot?.id, onChanged: (sl) => setState(() => _slot = sl)),
+            SlotPicker(
+              slots: _slots,
+              selectedId: _slot?.id,
+              onChanged: (sl) => setState(() {
+                _slot = sl;
+                _exactTime = parseHm(sl.start);
+              }),
+            ),
+            const SizedBox(height: 10),
+            PickerField(
+              label: 'Exact arrival time (optional)',
+              value: _exactTime == null ? null : fmtHm(_exactTime!),
+              icon: Icons.schedule,
+              placeholder: _slot == null ? 'Tap to choose' : 'Starts ${_slot!.start}',
+              onTap: () async {
+                final t = await showTimePicker(
+                  context: context,
+                  initialTime: _exactTime ?? parseHm(_slot?.start) ?? const TimeOfDay(hour: 9, minute: 0),
+                );
+                if (t != null) setState(() => _exactTime = t);
+              },
+            ),
           ],
           if (_allowDuplicate)
             CheckboxListTile(

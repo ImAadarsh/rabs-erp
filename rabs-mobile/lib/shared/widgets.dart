@@ -148,21 +148,24 @@ class StatusChip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Color bg;
-    final Color fg;
+    final Color base;
     if (code != null && code!.isNotEmpty) {
-      bg = StatusColors.of(code, apiHex: colorHex);
-      fg = StatusColors.textOn(bg, code: code, apiTextHex: textHex);
+      base = StatusColors.of(code, apiHex: colorHex);
     } else if (colorHex != null && colorHex!.isNotEmpty) {
-      bg = RabsTheme.statusColor(colorHex);
-      fg = textHex != null ? RabsTheme.statusColor(textHex, fallback: Colors.white) : StatusColors.textOn(bg);
+      base = RabsTheme.statusColor(colorHex);
     } else {
-      bg = RabsTheme.brand;
-      fg = Colors.white;
+      base = RabsTheme.brand;
     }
+    final bg = base.withValues(alpha: 0.13);
+    final border = base.withValues(alpha: 0.35);
+    final fg = Color.lerp(base, Colors.black, 0.28) ?? base;
     return Container(
       padding: EdgeInsets.symmetric(horizontal: dense ? 8 : 10, vertical: dense ? 3 : 5),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(999)),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: border, width: 1),
+      ),
       child: Text(humanStatus(label), style: TextStyle(color: fg, fontWeight: FontWeight.w800, fontSize: dense ? 11 : 12)),
     );
   }
@@ -175,16 +178,17 @@ class ProgressBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const doneColor = Color(0xFF16A34A);
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
           for (var i = 0; i < steps.length; i++) ...[
-            if (i > 0) Container(width: 10, height: 2, color: i <= index ? RabsTheme.brand : Colors.grey.shade300),
+            if (i > 0) Container(width: 10, height: 2, color: i <= index ? doneColor : Colors.grey.shade300),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
               decoration: BoxDecoration(
-                color: i <= index ? RabsTheme.brand : Colors.grey.shade200,
+                color: i < index ? doneColor : (i == index ? RabsTheme.brand : Colors.grey.shade200),
                 borderRadius: BorderRadius.circular(8),
               ),
               child: Text(

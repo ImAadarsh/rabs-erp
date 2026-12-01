@@ -342,7 +342,14 @@ rabsRouter.post('/upload', photos, h(async (ctx, req) => {
 
 // ---- Customers & enquiries ------------------------------------------------------------
 
-rabsRouter.get('/customers', h((ctx, req) => J.listCustomers(ctx, req.query.q as string)));
+rabsRouter.get('/customers', h((ctx, req) => J.listCustomers(ctx, {
+  q: req.query.q as string | undefined,
+  source: req.query.source as string | undefined,
+  hasJobs: req.query.hasJobs as string | undefined,
+  sort: req.query.sort as string | undefined,
+  page: req.query.page !== undefined ? Number(req.query.page) : undefined,
+  limit: req.query.limit !== undefined ? Number(req.query.limit) : undefined,
+})));
 rabsRouter.get('/customers/duplicates', h((ctx, req) => J.findDuplicateCustomers(ctx, req.query.phone as string, req.query.email as string)));
 rabsRouter.get('/customers/:id', h((ctx, req) => J.getCustomer(ctx, id(req))));
 rabsRouter.get('/customers/:id/previous-quotes', h(async (ctx, req) => Q.listRecentQuotes(ctx, { customerId: id(req), limit: Number(req.query.limit) || 25 })));

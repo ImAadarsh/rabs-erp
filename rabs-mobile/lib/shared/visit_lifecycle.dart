@@ -43,11 +43,20 @@ dynamic _ts(VisitStep s, Map? appt, Map? job) {
 
 /// Vertical stepper with a timestamp per completed step and clear action buttons.
 class VisitLifecycle extends StatelessWidget {
-  const VisitLifecycle({super.key, required this.appointment, required this.job, required this.onStage, this.busy = false, this.canAct = true});
+  const VisitLifecycle({
+    super.key,
+    required this.appointment,
+    required this.job,
+    required this.onStage,
+    this.onViewDone,
+    this.busy = false,
+    this.canAct = true,
+  });
 
   final Map? appointment;
   final Map? job;
   final Future<void> Function(VisitStep step) onStage;
+  final void Function(VisitStep step, dynamic when)? onViewDone;
   final bool busy;
   final bool canAct;
 
@@ -64,7 +73,9 @@ class VisitLifecycle extends StatelessWidget {
             isNext: i == progress,
             last: i == visitSteps.length - 1,
             when: _ts(visitSteps[i], appointment, job),
-            onTap: !canAct || busy || i < progress ? null : () => onStage(visitSteps[i]),
+            onTap: i < progress
+                ? (onViewDone == null ? null : () => onViewDone!(visitSteps[i], _ts(visitSteps[i], appointment, job)))
+                : (!canAct || busy ? null : () => onStage(visitSteps[i])),
           ),
       ],
     );
@@ -111,7 +122,23 @@ class _StepRow extends StatelessWidget {
                 children: [
                   Text(step.label, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: done || isNext ? RabsTheme.ink : Colors.grey.shade600)),
                   if (done)
-                    Text(when != null ? fmtDateTime(when) : 'Done', style: TextStyle(color: green.withValues(alpha: 0.9), fontWeight: FontWeight.w700, fontSize: 12.5))
+                    InkWell(
+                      onTap: onTap,
+                      borderRadius: BorderRadius.circular(8),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(when != null ? fmtDateTime(when) : 'Done', style: TextStyle(color: green.withValues(alpha: 0.9), fontWeight: FontWeight.w700, fontSize: 12.5)),
+                            if (onTap != null) ...[
+                              const SizedBox(width: 6),
+                              Text('· View details', style: TextStyle(color: RabsTheme.brand, fontWeight: FontWeight.w700, fontSize: 12)),
+                            ],
+                          ],
+                        ),
+                      ),
+                    )
                   else if (!isNext)
                     Text('Not yet', style: TextStyle(color: Colors.grey.shade500, fontSize: 12.5)),
                   if (!done) ...[

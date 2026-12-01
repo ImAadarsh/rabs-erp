@@ -105,6 +105,19 @@ extension RabsDio on Dio {
     }
   }
 
+  Future<List<int>> rabsGetBytes(String path, {Map<String, dynamic>? query}) async {
+    try {
+      final r = await get<List<int>>(
+        '/api/rabs$path',
+        queryParameters: query,
+        options: Options(responseType: ResponseType.bytes),
+      );
+      return r.data ?? const [];
+    } on DioException catch (e) {
+      throw ApiException(apiErrorMessage(e), status: e.response?.statusCode);
+    }
+  }
+
   Future<dynamic> rabsPost(String path, {Object? data}) async {
     try {
       final r = await post('/api/rabs$path', data: data ?? {});

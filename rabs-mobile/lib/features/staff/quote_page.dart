@@ -498,7 +498,7 @@ class _QuotePageState extends ConsumerState<QuotePage> {
       if (canPrice)
         SectionCard(
           title: 'Print & send',
-          subtitle: 'Preview with letterhead, hide details, email or WhatsApp',
+          subtitle: 'Preview with letterhead, download PDF, hide details, or send to customer',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

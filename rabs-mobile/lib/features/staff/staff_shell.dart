@@ -41,15 +41,24 @@ class StaffShell extends ConsumerWidget {
     // Detail pages (job, measure, quote…) hide the shell chrome only on phones; on tablet/desktop
     // the navigation rail stays visible so the app feels like a proper desktop tool.
     final wide = MediaQuery.sizeOf(context).width >= 720;
-    final fab = user?.can('customers') == true && idx <= 1
-        ? FloatingActionButton.extended(
-            onPressed: () => context.push('/staff/new'),
-            backgroundColor: RabsTheme.brand,
-            foregroundColor: Colors.white,
-            icon: const Icon(Icons.add),
-            label: const Text('New enquiry'),
-            tooltip: 'Start a new customer enquiry and optional appointment',
-          )
+    final onNewPage = loc.startsWith('/staff/new');
+    final fab = user?.can('customers') == true && idx <= 1 && !onNewPage
+        ? (wide
+            ? FloatingActionButton.extended(
+                onPressed: () => context.push('/staff/new'),
+                backgroundColor: RabsTheme.brand,
+                foregroundColor: Colors.white,
+                icon: const Icon(Icons.add),
+                label: const Text('New enquiry'),
+                tooltip: 'Start a new customer enquiry and optional appointment',
+              )
+            : FloatingActionButton.small(
+                onPressed: () => context.push('/staff/new'),
+                backgroundColor: RabsTheme.brand,
+                foregroundColor: Colors.white,
+                tooltip: 'New enquiry',
+                child: const Icon(Icons.add),
+              ))
         : null;
 
     const items = <({IconData icon, IconData sel, String label, String tip})>[

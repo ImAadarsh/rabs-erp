@@ -83,7 +83,7 @@ final routerProvider = Provider<GoRouter>((ref) {
               bookingId: s.pathParameters['bookingId']!,
             ),
           ),
-          GoRoute(path: '/staff/new', builder: (_, _) => const NewEnquiryPage()),
+          GoRoute(path: '/staff/new', builder: (_, state) => NewEnquiryPage(initialCustomerId: state.uri.queryParameters['customerId'])),
           GoRoute(path: '/staff/diary', builder: (_, _) => const DiaryPage()),
           GoRoute(path: '/staff/reports', builder: (_, _) => const ReportsPage()),
           GoRoute(path: '/staff/work', builder: (_, _) => const FieldHomePage(embeddedInStaff: true)),

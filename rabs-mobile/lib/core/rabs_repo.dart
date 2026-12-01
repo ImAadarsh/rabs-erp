@@ -233,11 +233,15 @@ class RabsRepo {
     String jobId, {
     required DateTime day,
     required TimeSlot slot,
+    int? startHour,
+    int? startMinute,
     String purpose = 'measure',
     String? staffUserId,
     String? notes,
   }) {
-    final start = DateTime(day.year, day.month, day.day, slot.startHour, slot.startMinute);
+    final h = startHour ?? slot.startHour;
+    final m = startMinute ?? slot.startMinute;
+    final start = DateTime(day.year, day.month, day.day, h, m);
     return dio.rabsPost('/jobs/$jobId/appointments', data: {
       'scheduledAt': start.toIso8601String(),
       'preferredDay': _ymd(day),
@@ -349,6 +353,24 @@ class RabsRepo {
       'hideCustomerDetails': hideCustomerDetails,
     });
     return asMap(r);
+  }
+
+  /// Download quote PDF bytes from the server.
+  Future<List<int>> quotePdfBytes(String quoteId, {bool hideMeasurements = false, bool hideCustomerDetails = false}) {
+    return dio.rabsGetBytes('/quotes/$quoteId/pdf', query: {
+      'download': '1',
+      if (hideMeasurements) 'hideMeasurements': '1',
+      if (hideCustomerDetails) 'hideCustomerDetails': '1',
+    });
+  }
+
+  /// Download invoice PDF bytes from the server.
+  Future<List<int>> invoicePdfBytes(String jobId, {bool hideMeasurements = false, bool hideCustomerDetails = false}) {
+    return dio.rabsGetBytes('/jobs/$jobId/invoice/pdf', query: {
+      'download': '1',
+      if (hideMeasurements) 'hideMeasurements': '1',
+      if (hideCustomerDetails) 'hideCustomerDetails': '1',
+    });
   }
 
   // ---- Shipping (staff) ---------------------------------------------------------------------------

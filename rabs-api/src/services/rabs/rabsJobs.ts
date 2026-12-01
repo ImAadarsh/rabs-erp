@@ -136,13 +136,54 @@ export async function updateCustomer(ctx: Ctx, id: string, input: Partial<Custom
   return R.customers().findOneOrFail({ where: { id } });
 }
 
-export async function listCustomers(ctx: Ctx, q?: string) {
+export interface ListCustomersOpts {
+  q?: string;
+  source?: string;
+  hasJobs?: string;
+  sort?: string;
+  page?: number;
+  limit?: number;
+}
+
+export async function listCustomers(ctx: Ctx, qOrOpts?: string | ListCustomersOpts) {
   requireCap(ctx, 'customers');
-  const qb = R.customers().createQueryBuilder('c').where('c.organizationId = :org', { org: ctx.orgId }).orderBy('c.id', 'DESC').limit(100);
-  if (q && q.trim()) {
-    const like = `%${q.trim()}%`;
+  const opts: ListCustomersOpts = typeof qOrOpts === 'string' ? { q: qOrOpts } : qOrOpts || {};
+  const paginated = opts.page !== undefined || opts.limit !== undefined;
+  const page = Math.max(1, Number(opts.page || 1));
+  const limit = Math.min(200, Math.max(1, Number(opts.limit || (paginated ? 25 : 100))));
+
+  const qb = R.customers().createQueryBuilder('c').where('c.organizationId = :org', { org: ctx.orgId });
+  if (opts.q && opts.q.trim()) {
+    const like = `%${opts.q.trim()}%`;
     qb.andWhere('(c.name LIKE :l OR c.phone LIKE :l OR c.email LIKE :l OR c.postcode LIKE :l OR c.addressLine1 LIKE :l)', { l: like });
   }
+  if (opts.source && opts.source.trim()) {
+    qb.andWhere('c.source = :src', { src: opts.source.trim() });
+  }
+  if (opts.hasJobs === '1') {
+    qb.andWhere('EXISTS (SELECT 1 FROM rabs_jobs j WHERE j.rabs_customer_id = c.id)');
+  } else if (opts.hasJobs === '0') {
+    qb.andWhere('NOT EXISTS (SELECT 1 FROM rabs_jobs j WHERE j.rabs_customer_id = c.id)');
+  }
+
+  switch (opts.sort) {
+    case 'oldest':
+      qb.orderBy('c.id', 'ASC');
+      break;
+    case 'name_asc':
+      qb.orderBy('c.name', 'ASC').addOrderBy('c.id', 'DESC');
+      break;
+    case 'name_desc':
+      qb.orderBy('c.name', 'DESC').addOrderBy('c.id', 'DESC');
+      break;
+    default:
+      qb.orderBy('c.id', 'DESC');
+  }
+
+  const total = paginated ? await qb.getCount() : 0;
+  qb.limit(limit);
+  if (paginated) qb.offset((page - 1) * limit);
+
   const rows = await qb.getMany();
   const counts = rows.length
     ? await AppDataSource.query(
@@ -151,7 +192,9 @@ export async function listCustomers(ctx: Ctx, q?: string) {
       )
     : [];
   const map = new Map<string, any>(counts.map((c: any) => [String(c.id), c]));
-  return rows.map((r) => ({ ...r, address: customerAddress(r), jobCount: Number(map.get(r.id)?.n || 0), lastJobId: map.get(r.id)?.lastJob ? String(map.get(r.id).lastJob) : null }));
+  const items = rows.map((r) => ({ ...r, address: customerAddress(r), jobCount: Number(map.get(r.id)?.n || 0), lastJobId: map.get(r.id)?.lastJob ? String(map.get(r.id).lastJob) : null }));
+  if (opts.sort === 'jobs_desc') items.sort((a, b) => b.jobCount - a.jobCount);
+  return paginated ? { data: items, total, page, limit } : items;
 }
 
 export async function getCustomer(ctx: Ctx, id: string) {

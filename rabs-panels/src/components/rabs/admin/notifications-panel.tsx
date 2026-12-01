@@ -83,6 +83,8 @@ export function NotificationsPanel() {
 
   if (status.loading && settings.loading) return <Spinner />;
   const logList: any[] = Array.isArray(logs.data) ? logs.data : logs.data?.items || logs.data?.logs || logs.data?.data || [];
+  const waConfigured = isConfigured(status.data?.whatsapp);
+  const visibleChannels: Array<'email' | 'whatsapp'> = waConfigured ? ['email', 'whatsapp'] : ['email'];
 
   return (
     <div className="space-y-4 max-w-4xl">
@@ -111,7 +113,9 @@ export function NotificationsPanel() {
                 );
               })}
             </div>
-            <p className="text-xs text-muted-foreground mt-3">Keys and passwords are set on the server and are never shown here. Messages are skipped safely for any service that isn’t configured.</p>
+            <p className="text-xs text-muted-foreground mt-3">
+              Email (SMTP), WhatsApp (Meta Cloud API or Twilio), SMS, Push, and Calendar are configured via server environment variables and are never exposed in the UI. Messages are skipped safely for any service that isn’t configured.
+            </p>
           </>
         )}
       </Card>
@@ -128,7 +132,7 @@ export function NotificationsPanel() {
               <tr className="text-left text-xs text-muted-foreground border-b border-border">
                 <th className="py-2 pr-2">Event</th>
                 <th className="py-2 px-3 text-center">Email</th>
-                <th className="py-2 px-3 text-center">WhatsApp</th>
+                {waConfigured && <th className="py-2 px-3 text-center">WhatsApp</th>}
               </tr>
             </thead>
             <tbody>
@@ -138,7 +142,7 @@ export function NotificationsPanel() {
                     <div className="font-semibold">{e.label}</div>
                     <div className="text-xs text-muted-foreground">{e.help}</div>
                   </td>
-                  {(['email', 'whatsapp'] as const).map((ch) => (
+                  {visibleChannels.map((ch) => (
                     <td key={ch} className="px-3 text-center">
                       <input
                         type="checkbox"

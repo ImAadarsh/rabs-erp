@@ -293,8 +293,9 @@ export function SendDocModal({
   onSent: (res: any) => void;
 }) {
   const { meta } = useRabs();
+  const waEnabled = Boolean(meta?.notifyChannels?.whatsapp);
   const [sendEmail, setSendEmail] = useState(true);
-  const [sendWhatsapp, setSendWhatsapp] = useState(true);
+  const [sendWhatsapp, setSendWhatsapp] = useState(waEnabled);
   const [hideMeasurements, setHideMeasurements] = useState(Boolean(meta?.settings?.printDefaults?.hideMeasurements));
   const [hideCustomerDetails, setHideCustomerDetails] = useState(Boolean(meta?.settings?.printDefaults?.hideCustomerDetails));
   const [busy, setBusy] = useState(false);
@@ -303,7 +304,7 @@ export function SendDocModal({
     setBusy(true);
     try {
       const path = kind === 'quote' ? `/quotes/${targetId}/send` : `/jobs/${targetId}/invoice/send`;
-      const res = await rabs.post(path, { sendEmail, sendWhatsapp, hideMeasurements, hideCustomerDetails });
+      const res = await rabs.post(path, { sendEmail, sendWhatsapp: waEnabled && sendWhatsapp, hideMeasurements, hideCustomerDetails });
       toast.success(`${kind === 'quote' ? 'Quotation' : 'Invoice'} sent`);
       onSent(res);
       onClose();
@@ -327,7 +328,7 @@ export function SendDocModal({
     >
       <div className="space-y-2.5">
         <Toggle checked={sendEmail} onChange={setSendEmail} label="Send via Email (with PDF attached)" />
-        <Toggle checked={sendWhatsapp} onChange={setSendWhatsapp} label="Send via WhatsApp" />
+        {waEnabled && <Toggle checked={sendWhatsapp} onChange={setSendWhatsapp} label="Send via WhatsApp" />}
         <div className="border-t border-border pt-2.5 space-y-2.5">
           <div className="text-xs font-bold uppercase tracking-wider text-muted-foreground">PDF privacy options</div>
           <Toggle checked={hideMeasurements} onChange={setHideMeasurements} label="Hide individual room measurements on PDF" />
@@ -339,7 +340,9 @@ export function SendDocModal({
 }
 
 export function NotifyCustomerModal({ open, onClose, jobId, customer, onDone }: { open: boolean; onClose: () => void; jobId: string; customer: any; onDone: () => void }) {
-  const [channel, setChannel] = useState<'both' | 'email' | 'whatsapp'>('both');
+  const { meta } = useRabs();
+  const waEnabled = Boolean(meta?.notifyChannels?.whatsapp);
+  const [channel, setChannel] = useState<'both' | 'email' | 'whatsapp'>(waEnabled ? 'both' : 'email');
   const [subject, setSubject] = useState(`Update on your RABS job`);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -370,24 +373,26 @@ export function NotifyCustomerModal({ open, onClose, jobId, customer, onDone }: 
         </Btn>
       }
     >
-      <Field label="Channel" group>
-        <div className="grid grid-cols-3 gap-2">
-          {[
-            ['both', 'Email + WhatsApp'],
-            ['email', 'Email only'],
-            ['whatsapp', 'WhatsApp only'],
-          ].map(([k, l]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setChannel(k as any)}
-              className={`h-11 rounded-xl border text-xs sm:text-sm font-semibold ${channel === k ? 'bg-brand text-white border-brand' : 'border-border'}`}
-            >
-              {l}
-            </button>
-          ))}
-        </div>
-      </Field>
+      {waEnabled && (
+        <Field label="Channel" group>
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              ['both', 'Email + WhatsApp'],
+              ['email', 'Email only'],
+              ['whatsapp', 'WhatsApp only'],
+            ].map(([k, l]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setChannel(k as any)}
+                className={`h-11 rounded-xl border text-xs sm:text-sm font-semibold ${channel === k ? 'bg-brand text-white border-brand' : 'border-border'}`}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+        </Field>
+      )}
       {channel !== 'whatsapp' && (
         <Field label="Email subject">
           <input className={inputCls} value={subject} onChange={(e) => setSubject(e.target.value)} />
@@ -401,10 +406,12 @@ export function NotifyCustomerModal({ open, onClose, jobId, customer, onDone }: 
 }
 
 export function PaymentRemindersModal({ open, onClose, jobId, onDone }: { open: boolean; onClose: () => void; jobId: string; onDone: () => void }) {
+  const { meta } = useRabs();
+  const waEnabled = Boolean(meta?.notifyChannels?.whatsapp);
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [kind, setKind] = useState<'deposit' | 'balance' | 'overdue'>('balance');
-  const [channel, setChannel] = useState<'whatsapp' | 'email' | 'sms' | 'call' | 'note'>('whatsapp');
+  const [channel, setChannel] = useState<'whatsapp' | 'email' | 'sms' | 'call' | 'note'>(waEnabled ? 'whatsapp' : 'email');
   const [dueDate, setDueDate] = useState('');
   const [notes, setNotes] = useState('');
   const [sendNow, setSendNow] = useState(true);
@@ -460,7 +467,7 @@ export function PaymentRemindersModal({ open, onClose, jobId, onDone }: { open: 
           </Field>
           <Field label="Channel">
             <select className={inputCls} value={channel} onChange={(e) => setChannel(e.target.value as any)}>
-              <option value="whatsapp">WhatsApp</option>
+              {waEnabled && <option value="whatsapp">WhatsApp</option>}
               <option value="email">Email</option>
               <option value="sms">SMS</option>
               <option value="call">Phone call</option>

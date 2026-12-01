@@ -123,6 +123,7 @@ export type RabsMeta = {
   roomTypes: string[];
   leadSources: string[];
   appointmentPurposes: Array<{ value: string; label: string }>;
+  notifyChannels?: { email?: boolean; whatsapp?: boolean; whatsappProvider?: string | null; sms?: boolean; push?: boolean; calendar?: boolean };
   capabilities: Array<{ key: string; label: string }>;
   rabsRoles: Array<{ code: string; name: string; description: string }>;
   settings: {

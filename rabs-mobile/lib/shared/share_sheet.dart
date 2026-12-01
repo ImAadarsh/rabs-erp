@@ -6,6 +6,7 @@ import '../core/meta_provider.dart';
 import '../core/rabs_repo.dart';
 import '../core/theme.dart';
 import 'forms.dart';
+import 'pdf_download.dart';
 import 'widgets.dart';
 
 /// "Print / share" options for a quote or invoice:
@@ -26,15 +27,41 @@ Future<void> showShareSheet(
 }) async {
   final meta = await ref.read(rabsMetaProvider.future);
   final defaults = asMap(asMap(meta?['settings'])['printDefaults'] ?? meta?['printDefaults']);
+  final notify = asMap(meta?['notifyChannels']);
+  final whatsappConfigured = notify['whatsapp'] == true;
+  final emailConfigured = notify.isEmpty || notify['email'] != false;
   var hideMeasurements = defaults['hideMeasurements'] == true;
   var hideCustomer = defaults['hideCustomerDetails'] == true;
-  String? busy; // 'email' | 'whatsapp' | 'both'
+  String? busy; // 'email' | 'whatsapp' | 'both' | 'download'
   String? error;
   List<String> results = [];
   if (!context.mounted) return;
 
   final repo = ref.read(rabsRepoProvider);
   final isQuote = doc == 'quote';
+
+  Future<void> downloadPdf(StateSetter setLocal) async {
+    setLocal(() {
+      busy = 'download';
+      error = null;
+      results = [];
+    });
+    try {
+      final bytes = isQuote
+          ? await repo.quotePdfBytes(id, hideMeasurements: hideMeasurements, hideCustomerDetails: hideCustomer)
+          : await repo.invoicePdfBytes(id, hideMeasurements: hideMeasurements, hideCustomerDetails: hideCustomer);
+      final msg = await saveAndOpenPdf(bytes, '$docLabel.pdf');
+      setLocal(() {
+        busy = null;
+        results = [msg];
+      });
+    } catch (e) {
+      setLocal(() {
+        busy = null;
+        error = apiErrorMessage(e);
+      });
+    }
+  }
 
   Future<void> send(BuildContext ctx, StateSetter setLocal, bool email, bool whatsapp) async {
     final channels = [if (email) 'email', if (whatsapp) 'WhatsApp'].join(' and ');
@@ -133,24 +160,37 @@ Future<void> showShareSheet(
             label: const Text('Preview with letterhead'),
           ),
         if (onPreview != null) const SizedBox(height: 10),
-        FilledButton.icon(
-          onPressed: busy != null ? null : () => send(ctx, setLocal, true, false),
-          icon: busy == 'email' ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.email_outlined),
-          label: Text(busy == 'email' ? 'Sending email…' : 'Send ${isQuote ? 'quote' : 'invoice'} by email'),
-        ),
-        const SizedBox(height: 10),
-        FilledButton.icon(
-          style: FilledButton.styleFrom(backgroundColor: const Color(0xFF128C7E), disabledBackgroundColor: const Color(0xFF128C7E).withValues(alpha: 0.35)),
-          onPressed: busy != null ? null : () => send(ctx, setLocal, false, true),
-          icon: busy == 'whatsapp' ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.chat_outlined),
-          label: Text(busy == 'whatsapp' ? 'Sending WhatsApp…' : 'Send ${isQuote ? 'quote' : 'invoice'} by WhatsApp'),
-        ),
-        const SizedBox(height: 10),
         OutlinedButton.icon(
-          onPressed: busy != null ? null : () => send(ctx, setLocal, true, true),
-          icon: const Icon(Icons.send_outlined),
-          label: const Text('Send by both'),
+          onPressed: busy != null ? null : () => downloadPdf(setLocal),
+          icon: busy == 'download'
+              ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.download_outlined),
+          label: Text(busy == 'download' ? 'Downloading PDF…' : 'Download ${isQuote ? 'quote' : 'invoice'} PDF'),
         ),
+        const SizedBox(height: 10),
+        if (emailConfigured) ...[
+          FilledButton.icon(
+            onPressed: busy != null ? null : () => send(ctx, setLocal, true, false),
+            icon: busy == 'email' ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.email_outlined),
+            label: Text(busy == 'email' ? 'Sending email…' : 'Send ${isQuote ? 'quote' : 'invoice'} by email'),
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (whatsappConfigured) ...[
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFF128C7E), disabledBackgroundColor: const Color(0xFF128C7E).withValues(alpha: 0.35)),
+            onPressed: busy != null ? null : () => send(ctx, setLocal, false, true),
+            icon: busy == 'whatsapp' ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.chat_outlined),
+            label: Text(busy == 'whatsapp' ? 'Sending WhatsApp…' : 'Send ${isQuote ? 'quote' : 'invoice'} by WhatsApp'),
+          ),
+          const SizedBox(height: 10),
+          if (emailConfigured)
+            OutlinedButton.icon(
+              onPressed: busy != null ? null : () => send(ctx, setLocal, true, true),
+              icon: const Icon(Icons.send_outlined),
+              label: const Text('Send by both'),
+            ),
+        ],
         if (error != null) ...[const SizedBox(height: 12), ErrorBanner(error!)],
         if (results.isNotEmpty) ...[
           const SizedBox(height: 12),

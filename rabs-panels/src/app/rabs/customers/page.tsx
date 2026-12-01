@@ -49,6 +49,12 @@ const emptyNew = (): NewCust => ({
 export default function RabsCustomersPage() {
   const { meta, can } = useRabs();
   const [q, setQ] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('');
+  const [hasJobs, setHasJobs] = useState('');
+  const [sort, setSort] = useState('newest');
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const limit = 25;
   const [items, setItems] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<any | null>(null);
@@ -63,14 +69,27 @@ export default function RabsCustomersPage() {
   const load = useCallback(async (query = q) => {
     setLoading(true);
     try {
-      const res = await rabs.get<any[]>('/customers', query.trim() ? { q: query.trim() } : undefined);
-      setItems(Array.isArray(res) ? res : []);
+      const res = await rabs.get<any>('/customers', {
+        q: query.trim() || undefined,
+        source: sourceFilter || undefined,
+        hasJobs: hasJobs || undefined,
+        sort,
+        page,
+        limit,
+      });
+      if (Array.isArray(res)) {
+        setItems(res);
+        setTotal(res.length);
+      } else {
+        setItems(Array.isArray(res?.data) ? res.data : []);
+        setTotal(Number(res?.total ?? 0));
+      }
     } catch (e) {
       toast.error(errMsg(e));
     } finally {
       setLoading(false);
     }
-  }, [q]);
+  }, [q, sourceFilter, hasJobs, sort, page]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -171,14 +190,70 @@ export default function RabsCustomersPage() {
         </Btn>
       </div>
 
-      <div className="relative">
-        <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Search name, phone, email, address or postcode…"
-          className="w-full h-12 rounded-2xl border border-border bg-card pl-10 pr-4 text-sm focus:outline-none focus:ring-2 focus:ring-brand/40"
-        />
+      <div className="flex flex-col sm:flex-row gap-2">
+        <div className="relative flex-1">
+          <Search size={18} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+          <input
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Search name, phone, email, address or postcode…"
+            className="w-full h-12 rounded-2xl border border-border bg-card pl-10 pr-4 text-sm focus:outline-none focus:ring-2 focus:ring-brand/40"
+          />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <select
+            value={sourceFilter}
+            onChange={(e) => {
+              setSourceFilter(e.target.value);
+              setPage(1);
+            }}
+            className={inputCls}
+            aria-label="Filter by lead source"
+          >
+            <option value="">All sources</option>
+            {(meta?.leadSources || []).map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+          <select
+            value={hasJobs}
+            onChange={(e) => {
+              setHasJobs(e.target.value);
+              setPage(1);
+            }}
+            className={inputCls}
+            aria-label="Filter by jobs"
+          >
+            <option value="">All customers</option>
+            <option value="1">With jobs</option>
+            <option value="0">No jobs yet</option>
+          </select>
+          <select
+            value={sort}
+            onChange={(e) => {
+              setSort(e.target.value);
+              setPage(1);
+            }}
+            className={inputCls}
+            aria-label="Sort customers"
+          >
+            <option value="newest">Newest first</option>
+            <option value="oldest">Oldest first</option>
+            <option value="name_asc">Name (A–Z)</option>
+            <option value="name_desc">Name (Z–A)</option>
+            <option value="jobs_desc">Most jobs</option>
+          </select>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <span>{total} customer{total === 1 ? '' : 's'} found</span>
+        {Math.ceil(total / limit) > 1 && <span>Page {page} of {Math.ceil(total / limit)}</span>}
       </div>
 
       <Card pad={false}>
@@ -238,6 +313,20 @@ export default function RabsCustomersPage() {
           </div>
         )}
       </Card>
+
+      {Math.ceil(total / limit) > 1 && (
+        <div className="flex items-center justify-center gap-3">
+          <Btn variant="secondary" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+            Previous
+          </Btn>
+          <span className="text-sm text-muted-foreground">
+            Page {page} of {Math.ceil(total / limit)}
+          </span>
+          <Btn variant="secondary" disabled={page >= Math.ceil(total / limit)} onClick={() => setPage((p) => p + 1)}>
+            Next
+          </Btn>
+        </div>
+      )}
 
       {/* Customer Detail Modal */}
       <Modal
