@@ -70,6 +70,12 @@ export class Variant {
   @Column({ type: 'int', default: 0 })
   position!: number;
 
+  @Column({ name: 'storefront_price', type: 'decimal', precision: 15, scale: 2, nullable: true })
+  storefrontPrice!: number | null;
+
+  @Column({ name: 'storefront_compare_at_price', type: 'decimal', precision: 15, scale: 2, nullable: true })
+  storefrontCompareAtPrice!: number | null;
+
   @Column({ type: 'enum', enum: ['active', 'inactive', 'discontinued'], default: 'active' })
   status!: 'active' | 'inactive' | 'discontinued';
 

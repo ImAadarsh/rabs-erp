@@ -104,6 +104,18 @@ export class CatalogItem {
   @Column({ type: 'enum', enum: ['active', 'inactive', 'discontinued'], default: 'active' })
   status!: 'active' | 'inactive' | 'discontinued';
 
+  @Column({ name: 'storefront_visible', type: 'boolean', default: false })
+  storefrontVisible!: boolean;
+
+  @Column({ name: 'storefront_price', type: 'decimal', precision: 15, scale: 2, nullable: true })
+  storefrontPrice!: number | null;
+
+  @Column({ name: 'storefront_compare_at_price', type: 'decimal', precision: 15, scale: 2, nullable: true })
+  storefrontCompareAtPrice!: number | null;
+
+  @Column({ name: 'storefront_sort_order', type: 'int', default: 0 })
+  storefrontSortOrder!: number;
+
   @ManyToOne(() => User, { nullable: true })
   @JoinColumn({ name: 'created_by' })
   createdBy!: User | null;

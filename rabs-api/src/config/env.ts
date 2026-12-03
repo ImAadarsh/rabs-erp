@@ -124,7 +124,22 @@ export const env = {
   WHATSAPP_DEFAULT_COUNTRY_CODE: process.env.WHATSAPP_DEFAULT_COUNTRY_CODE ?? '44',
 
   // Firebase Cloud Messaging (optional push)
-  FCM_SERVER_KEY: process.env.FCM_SERVER_KEY ?? ''
+  FCM_SERVER_KEY: process.env.FCM_SERVER_KEY ?? '',
+
+  // ---- Public storefront (e-commerce) ----
+  STOREFRONT_ORG_ID: process.env.STOREFRONT_ORG_ID ?? '1',
+  STOREFRONT_URL: process.env.STOREFRONT_URL ?? 'http://localhost:3002',
+  STOREFRONT_JWT_SECRET: process.env.STOREFRONT_JWT_SECRET ?? '',
+  STOREFRONT_JWT_TTL: Number(process.env.STOREFRONT_JWT_TTL ?? 60 * 60 * 24 * 30),
+
+  // Stripe (test keys in .env; never log these)
+  STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY ?? '',
+  STRIPE_WEBHOOK_SECRET: process.env.STRIPE_WEBHOOK_SECRET ?? '',
+  STRIPE_PUBLISHABLE_KEY: process.env.STRIPE_PUBLISHABLE_KEY ?? '',
+  STRIPE_CURRENCY: process.env.STRIPE_CURRENCY ?? 'gbp',
+
+  // Google Maps (Directions / Distance Matrix / Geocoding)
+  GOOGLE_MAPS_API_KEY: process.env.GOOGLE_MAPS_API_KEY ?? ''
 };
 
 

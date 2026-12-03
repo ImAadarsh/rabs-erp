@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch src/server.ts",
+    "db:tunnel": "bash scripts/db-tunnel.sh",
     "build": "tsc -p tsconfig.json && tsc-alias",
     "start": "node dist/server.js",
     "lint": "eslint \"src/**/*.{ts,tsx}\" --max-warnings=0",
@@ -27,9 +28,12 @@
     "migrate:020": "tsx src/scripts/runMigration020.ts",
     "migrate:021": "tsx src/scripts/runMigration021.ts",
     "migrate:022": "tsx src/scripts/runMigration022.ts",
+    "migrate:023": "tsx src/scripts/runMigration023.ts",
+    "import:products": "tsx src/scripts/importDummyProducts.ts",
     "seed:rabs-workflow": "tsx src/scripts/seedRabsWorkflow.ts",
     "demo:rabs-refresh": "tsx src/scripts/refreshRabsDemo.ts",
     "test:rabs": "tsx src/scripts/testRabsCalc.ts",
+    "test:storefront": "tsx src/scripts/testStorefront.ts",
     "test:smtp": "tsx src/scripts/testSmtp.ts",
     "e2e:rabs": "tsx src/scripts/e2eRabsJourney.ts"
   },

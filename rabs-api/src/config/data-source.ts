@@ -179,6 +179,19 @@ import { PmScheduleBlock } from '@entities/pm/PmScheduleBlock.js';
 import { PmProjectMember } from '@entities/pm/PmProjectMember.js';
 import { OrderShipment } from '@entities/fulfillment/OrderShipment.js';
 import { RABS_ENTITIES } from '@entities/rabs/RabsEntities.js';
+import { StorefrontUser } from '@entities/storefront/StorefrontUser.js';
+import { StorefrontOtp } from '@entities/storefront/StorefrontOtp.js';
+import { StorefrontAddress } from '@entities/storefront/StorefrontAddress.js';
+import { StorefrontCart } from '@entities/storefront/StorefrontCart.js';
+import { StorefrontCartItem } from '@entities/storefront/StorefrontCartItem.js';
+import { StorefrontOrder } from '@entities/storefront/StorefrontOrder.js';
+import { StorefrontSetting } from '@entities/storefront/StorefrontSetting.js';
+import { Driver } from '@entities/delivery/Driver.js';
+import { DeliveryRoute } from '@entities/delivery/DeliveryRoute.js';
+import { DeliveryStop } from '@entities/delivery/DeliveryStop.js';
+import { DeliveryStopPhoto } from '@entities/delivery/DeliveryStopPhoto.js';
+import { DriverLocation } from '@entities/delivery/DriverLocation.js';
+import { DriverShift } from '@entities/delivery/DriverShift.js';
 
 export const AppDataSource = new DataSource({
   type: 'mysql',
@@ -222,6 +235,9 @@ export const AppDataSource = new DataSource({
     PmProject, PmDeliverable, PmWorkStage, PmWorkOrder, PmTask, PmTaskDependency,
     PmMilestone, PmScheduleBlock, PmProjectMember,
     OrderShipment,
+    StorefrontUser, StorefrontOtp, StorefrontAddress, StorefrontCart, StorefrontCartItem,
+    StorefrontOrder, StorefrontSetting,
+    Driver, DeliveryRoute, DeliveryStop, DeliveryStopPhoto, DriverLocation, DriverShift,
     ...RABS_ENTITIES
   ],
   migrations: []

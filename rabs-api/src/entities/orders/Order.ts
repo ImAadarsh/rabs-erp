@@ -26,8 +26,8 @@ export class Order {
   @Column({ name: 'order_number', type: 'varchar', length: 100, unique: true })
   orderNumber!: string;
 
-  @Column({ type: 'enum', enum: ['amazon', 'ebay', 'tiktok', 'etsy', 'shopify', 'woocommerce', 'wix', 'b2b_portal', 'pos', 'phone', 'email', 'other'] })
-  channel!: 'amazon' | 'ebay' | 'tiktok' | 'etsy' | 'shopify' | 'woocommerce' | 'wix' | 'b2b_portal' | 'pos' | 'phone' | 'email' | 'other';
+  @Column({ type: 'enum', enum: ['amazon', 'ebay', 'tiktok', 'etsy', 'shopify', 'woocommerce', 'wix', 'b2b_portal', 'pos', 'phone', 'email', 'storefront', 'other'] })
+  channel!: 'amazon' | 'ebay' | 'tiktok' | 'etsy' | 'shopify' | 'woocommerce' | 'wix' | 'b2b_portal' | 'pos' | 'phone' | 'email' | 'storefront' | 'other';
 
   @Column({ name: 'channel_order_id', type: 'varchar', length: 255, nullable: true })
   channelOrderId!: string | null;

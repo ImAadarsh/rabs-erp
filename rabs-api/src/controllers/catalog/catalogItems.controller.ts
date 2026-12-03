@@ -103,7 +103,11 @@ const createCatalogItemSchema = z.object({
   heightValue: z.coerce.number().optional(),
   dimensionUnit: z.enum(['cm', 'm', 'in', 'ft']).optional(),
   attributes: z.record(z.any()).optional(),
-  status: z.enum(['active', 'inactive', 'discontinued']).optional()
+  status: z.enum(['active', 'inactive', 'discontinued']).optional(),
+  storefrontVisible: z.boolean().optional(),
+  storefrontPrice: z.number().nullable().optional(),
+  storefrontCompareAtPrice: z.number().nullable().optional(),
+  storefrontSortOrder: z.number().int().optional()
 });
 
 const updateCatalogItemSchema = z.object({
@@ -135,7 +139,11 @@ const updateCatalogItemSchema = z.object({
   heightValue: z.coerce.number().optional(),
   dimensionUnit: z.enum(['cm', 'm', 'in', 'ft']).optional(),
   attributes: z.record(z.any()).optional(),
-  status: z.enum(['active', 'inactive', 'discontinued']).optional()
+  status: z.enum(['active', 'inactive', 'discontinued']).optional(),
+  storefrontVisible: z.boolean().optional(),
+  storefrontPrice: z.number().nullable().optional(),
+  storefrontCompareAtPrice: z.number().nullable().optional(),
+  storefrontSortOrder: z.number().int().optional()
 });
 
 export class CatalogItemsController {
@@ -298,7 +306,11 @@ export class CatalogItemsController {
       heightValue: parsed.data.heightValue ?? null,
       dimensionUnit: parsed.data.dimensionUnit ?? 'cm',
       attributes: mergeSheetAttributes(parsed.data.attributes ?? null, parsed.data),
-      status: parsed.data.status ?? 'active'
+      status: parsed.data.status ?? 'active',
+      storefrontVisible: parsed.data.storefrontVisible ?? false,
+      storefrontPrice: parsed.data.storefrontPrice ?? null,
+      storefrontCompareAtPrice: parsed.data.storefrontCompareAtPrice ?? null,
+      storefrontSortOrder: parsed.data.storefrontSortOrder ?? 0
     });
 
     await repo.save(item);
@@ -430,6 +442,10 @@ export class CatalogItemsController {
     if (parsed.data.attributes !== undefined) item.attributes = parsed.data.attributes ?? null;
     item.attributes = mergeSheetAttributes(item.attributes, parsed.data);
     if (parsed.data.status) item.status = parsed.data.status;
+    if (parsed.data.storefrontVisible !== undefined) item.storefrontVisible = parsed.data.storefrontVisible;
+    if (parsed.data.storefrontPrice !== undefined) item.storefrontPrice = parsed.data.storefrontPrice ?? null;
+    if (parsed.data.storefrontCompareAtPrice !== undefined) item.storefrontCompareAtPrice = parsed.data.storefrontCompareAtPrice ?? null;
+    if (parsed.data.storefrontSortOrder !== undefined) item.storefrontSortOrder = parsed.data.storefrontSortOrder;
 
     await repo.save(item);
 

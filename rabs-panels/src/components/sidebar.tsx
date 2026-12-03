@@ -52,8 +52,10 @@ import {
   ShieldCheck,
   Sliders,
   Star,
+  Store,
   Target,
   TrendingUp,
+  Truck,
   User,
   UserCheck,
   Users,
@@ -399,6 +401,9 @@ function ModuleNavSections({ hasRole }: NavCtx) {
           <NavSubHeader label="Management" />
           <Item href="/rabs/reports" icon={<BarChart3 size={18} />} label="Reports" active={pathname.startsWith('/rabs/reports')} rabsCap="reports" />
           <Item href="/rabs/admin" icon={<Sliders size={18} />} label="RABS Admin" active={pathname.startsWith('/rabs/admin')} rabsCap="admin" />
+          <NavSubHeader label="Online & Delivery" />
+          <Item href="/rabs/storefront" icon={<Store size={18} />} label="Online Store" active={pathname.startsWith('/rabs/storefront')} rabsCap="admin" />
+          <Item href="/rabs/delivery" icon={<Truck size={18} />} label="Delivery" active={pathname.startsWith('/rabs/delivery')} rabsCap="admin" />
         </ModuleGroup>
 
         <ModuleGroup slug="crm" label="CRM & Leads" icon={Headset}>

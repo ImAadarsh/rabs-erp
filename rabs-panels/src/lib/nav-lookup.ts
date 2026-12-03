@@ -31,7 +31,9 @@ export const RABS_NAV_PAGES: { key: string; path: string; label: string; rabsCap
   { key: 'rabs.work', path: '/rabs/work', label: 'My Work', rabsCap: 'fieldwork' },
   { key: 'rabs.customers', path: '/rabs/customers', label: 'RABS Customers', rabsCap: 'customers' },
   { key: 'rabs.reports', path: '/rabs/reports', label: 'RABS Reports', rabsCap: 'reports' },
-  { key: 'rabs.admin', path: '/rabs/admin', label: 'RABS Admin', rabsCap: 'admin' }
+  { key: 'rabs.admin', path: '/rabs/admin', label: 'RABS Admin', rabsCap: 'admin' },
+  { key: 'rabs.storefront', path: '/rabs/storefront', label: 'Online Store', rabsCap: 'admin' },
+  { key: 'rabs.delivery', path: '/rabs/delivery', label: 'Delivery', rabsCap: 'admin' }
 ];
 
 /** Human label for a nav page; module overviews are named after their module. */

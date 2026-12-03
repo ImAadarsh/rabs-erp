@@ -1,4 +1,5 @@
 import express from 'express';
+import path from 'node:path';
 import cors from 'cors';
 import helmet from 'helmet';
 import createError from 'http-errors';
@@ -19,6 +20,8 @@ import { integrationsRouter } from './routes/integrations.js';
 import { pmRouter } from './routes/pm.js';
 import { fulfillmentRouter } from './routes/fulfillment.js';
 import { rabsRouter } from './routes/rabs.js';
+import { storefrontRouter, storefrontWebhookHandler } from './routes/storefront.js';
+import { driverRouter } from './routes/driver.js';
 import { requirePageAccess, registerApiRouters } from './middlewares/rbac.js';
 import { secretStrippingReplacer } from './utils/responseSanitizer.js';
 
@@ -54,10 +57,18 @@ app.use(
     setHeaders: (res, filePath) => {
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
       res.setHeader('X-Content-Type-Options', 'nosniff');
+      // Some send/mime-db versions do not map modern image formats; with
+      // nosniff set, a wrong Content-Type stops the browser rendering them.
+      const ext = path.extname(filePath).toLowerCase();
+      if (ext === '.avif') res.setHeader('Content-Type', 'image/avif');
+      else if (ext === '.webp') res.setHeader('Content-Type', 'image/webp');
       if (/\.(html?|svg|xml|js|mjs)$/i.test(filePath)) res.setHeader('Content-Disposition', 'attachment');
     }
   })
 );
+// Stripe webhook must read the raw body, so mount it before the JSON parser.
+app.post('/api/storefront/webhook', express.raw({ type: 'application/json' }), storefrontWebhookHandler);
+
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
@@ -87,7 +98,9 @@ app.get('/api', (_req, res) => {
       integrations: '/api/integrations',
       pm: '/api/pm',
       fulfillment: '/api/fulfillment',
-      rabs: '/api/rabs'
+      rabs: '/api/rabs',
+      storefront: '/api/storefront',
+      driver: '/api/driver'
     }
   });
 });
@@ -109,6 +122,8 @@ apiRouter.use('/integrations', integrationsRouter);
 apiRouter.use('/pm', pmRouter);
 apiRouter.use('/fulfillment', fulfillmentRouter);
 apiRouter.use('/rabs', rabsRouter);
+apiRouter.use('/storefront', storefrontRouter);
+apiRouter.use('/driver', driverRouter);
 
 registerApiRouters({
   iam: iamRouter,
@@ -125,7 +140,9 @@ registerApiRouters({
   integrations: integrationsRouter,
   pm: pmRouter,
   fulfillment: fulfillmentRouter,
-  rabs: rabsRouter
+  rabs: rabsRouter,
+  storefront: storefrontRouter,
+  driver: driverRouter
 });
 
 app.use('/api', apiRouter);
